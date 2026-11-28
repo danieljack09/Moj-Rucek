@@ -22,14 +22,29 @@ class BottomBarScrollState {
     var offset by mutableFloatStateOf(0f)
         private set
 
-    /** [deltaY] is the scroll amount as the finger moves: negative = list moving up (scrolling down), positive = scrolling back up. */
+    /**
+     * [deltaY] is the scroll amount as the finger moves: negative = list moving up (scrolling down), positive = scrolling back up.
+     *
+     * A finger wobbles: at the end of a short page, or just while dragging, a few pixels the other way are not a decision to go back.
+     * So the direction only changes after [DIRECTION_CHANGE_PX] of movement the other way in a row; until then those pixels are ignored
+     * (the bar neither follows them nor counts them).
+     */
     fun onScroll(deltaY: Float) {
-        if (maxOffset <= 0f) return
-        if (deltaY != 0f) lastWasUp = deltaY > 0f
+        if (maxOffset <= 0f || deltaY == 0f) return
+        val goingUp = deltaY > 0f
+        if (goingUp == lastWasUp) {
+            opposingTravel = 0f
+        } else {
+            opposingTravel += kotlin.math.abs(deltaY)
+            if (opposingTravel < DIRECTION_CHANGE_PX) return
+            lastWasUp = goingUp
+            opposingTravel = 0f
+        }
         offset = (offset - deltaY).coerceIn(0f, maxOffset)
     }
 
     private var lastWasUp = false
+    private var opposingTravel = 0f
 
     /**
      * Where the bar comes to rest when scrolling stops: after any scroll back up it is fully shown; after scrolling down it is
@@ -41,7 +56,12 @@ class BottomBarScrollState {
     fun moveTo(value: Float) { offset = value.coerceIn(0f, maxOf(maxOffset, 0f)) }
 
     /** Brings the bar back (for example when another screen opens). */
-    fun reset() { offset = 0f }
+    fun reset() { offset = 0f; opposingTravel = 0f }
+
+    companion object {
+        /** How far (in pixels, about 18 dp on a normal phone) the finger must go the other way before the direction counts as changed. */
+        const val DIRECTION_CHANGE_PX = 48f
+    }
 }
 
 /**
