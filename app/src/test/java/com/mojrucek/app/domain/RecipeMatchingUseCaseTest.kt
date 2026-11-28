@@ -82,4 +82,62 @@ class RecipeMatchingUseCaseTest {
         assertEquals(MatchStatus.MISSING, result.matches.single().status)
         assertEquals(0.0, result.matches.single().availableQuantity, 0.0001)
     }
+
+    @Test
+    fun `a line without an amount (to taste) never blocks a recipe, even when it is not at home`() {
+        val required = listOf(line("ориз", 200.0, MeasurementUnit.GRAM), line("сол", 0.0, MeasurementUnit.GRAM))
+        val available = listOf(line("ориз", 300.0, MeasurementUnit.GRAM))
+        val result = RecipeMatchingUseCase.match(1, "Ориз", required, available)
+
+        assertTrue(result.canCookNow)
+        assertEquals(MatchStatus.AVAILABLE, result.matches.single { it.name == "сол" }.status)
+    }
+
+    @Test
+    fun `a spoonful is covered by having the ingredient at home in any unit`() {
+        val required = listOf(line("црвен пипер", 2.0, MeasurementUnit.TEASPOON), line("масло", 3.0, MeasurementUnit.TABLESPOON))
+        val available = listOf(
+            line("црвен пипер", 100.0, MeasurementUnit.GRAM),
+            line("масло", 1.0, MeasurementUnit.LITER)
+        )
+        val result = RecipeMatchingUseCase.match(1, "Јадење", required, available)
+
+        assertTrue(result.canCookNow)
+        assertEquals(listOf(MatchStatus.AVAILABLE, MatchStatus.AVAILABLE), result.matches.map { it.status })
+    }
+
+    @Test
+    fun `a spoonful of something not at home, or used up, is still missing`() {
+        val required = listOf(line("црвен пипер", 1.0, MeasurementUnit.TEASPOON), line("нане", 1.0, MeasurementUnit.TEASPOON))
+        val available = listOf(line("нане", 0.0, MeasurementUnit.GRAM))
+        val result = RecipeMatchingUseCase.match(1, "Јадење", required, available)
+
+        assertFalse(result.canCookNow)
+        assertEquals(MatchStatus.MISSING, result.matches[0].status)
+        assertEquals("a pantry entry with nothing left does not count", MatchStatus.UNIT_MISMATCH, result.matches[1].status)
+    }
+
+    @Test
+    fun `garlic cloves are covered by garlic at home in any unit, and are missing without it`() {
+        val have = RecipeMatchingUseCase.match(1, "Х", listOf(line("лук", 3.0, MeasurementUnit.CLOVE)), listOf(line("лук", 2.0, MeasurementUnit.PIECE)))
+        assertEquals(MatchStatus.AVAILABLE, have.matches.single().status)
+        val none = RecipeMatchingUseCase.match(1, "Х", listOf(line("лук", 3.0, MeasurementUnit.CLOVE)), emptyList())
+        assertEquals(MatchStatus.MISSING, none.matches.single().status)
+    }
+
+    @Test
+    fun `onion heads are matched against onions counted in pieces`() {
+        val ok = RecipeMatchingUseCase.match(1, "Х", listOf(line("кромид", 2.0, MeasurementUnit.HEAD)), listOf(line("кромид", 3.0, MeasurementUnit.PIECE)))
+        assertEquals(MatchStatus.AVAILABLE, ok.matches.single().status)
+        val short = RecipeMatchingUseCase.match(1, "Х", listOf(line("кромид", 4.0, MeasurementUnit.HEAD)), listOf(line("кромид", 3.0, MeasurementUnit.PIECE)))
+        assertEquals(MatchStatus.INSUFFICIENT, short.matches.single().status)
+    }
+
+    @Test
+    fun `big and small spoons never convert into each other or into other units`() {
+        val required = listOf(line("шеќер", 1.0, MeasurementUnit.TABLESPOON))
+        val available = listOf(line("шеќер", 0.0, MeasurementUnit.TEASPOON))
+        // nothing left of it, so the spoon rule does not apply and the units stay incompatible
+        assertEquals(MatchStatus.UNIT_MISMATCH, RecipeMatchingUseCase.match(1, "Х", required, available).matches.single().status)
+    }
 }

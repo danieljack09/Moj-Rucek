@@ -16,7 +16,8 @@ object UnitConverter {
         MeasurementUnit.KILOGRAM -> 1000.0
         MeasurementUnit.MILLILITER -> 1.0
         MeasurementUnit.LITER -> 1000.0
-        MeasurementUnit.PIECE, MeasurementUnit.PACKAGE, MeasurementUnit.CAN -> 1.0
+        MeasurementUnit.PIECE, MeasurementUnit.PACKAGE, MeasurementUnit.CAN,
+        MeasurementUnit.TABLESPOON, MeasurementUnit.TEASPOON, MeasurementUnit.CLOVE, MeasurementUnit.HEAD -> 1.0
     }
 
     /**
@@ -25,9 +26,12 @@ object UnitConverter {
      */
     fun areCompatible(a: MeasurementUnit, b: MeasurementUnit): Boolean {
         if (a.group != b.group) return false
-        if (a.group == UnitGroup.COUNT) return a == b
+        if (a.group == UnitGroup.COUNT) return a == b || (a.isWholeItem() && b.isWholeItem())
         return true
     }
+
+    /** "1 парче" and "1 главица" are the same thing for an onion: a whole item (the one deliberate exception below). */
+    private fun MeasurementUnit.isWholeItem() = this == MeasurementUnit.PIECE || this == MeasurementUnit.HEAD
 
     /**
      * Converts [amount] of [from] into the equivalent amount of [to].

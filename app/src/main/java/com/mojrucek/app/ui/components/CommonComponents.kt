@@ -10,7 +10,8 @@ import com.mojrucek.app.domain.unit.UnitConverter
 import com.mojrucek.app.domain.text.MkPlural
 
 fun formatQuantityWithUnit(quantity: Double, unit: MeasurementUnit): String =
-    "${UnitConverter.formatQuantity(quantity)} ${MkPlural.unitLabel(quantity, unit)}"
+    if (quantity <= 0.0) "по вкус"   // a recipe line with no amount ("salt, to taste")
+    else "${UnitConverter.formatQuantity(quantity)} ${MkPlural.unitLabel(quantity, unit)}"
 
 /**
  * A horizontally scrollable row of category chips (line icon + Macedonian name),

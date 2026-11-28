@@ -22,6 +22,14 @@ class MkPluralTest {
 
     @Test
     fun countUnitsAgreeWithAmount() {
+        assertEquals("лажица", MkPlural.unitLabel(1.0, MeasurementUnit.TABLESPOON))
+        assertEquals("лажици", MkPlural.unitLabel(2.0, MeasurementUnit.TABLESPOON))
+        assertEquals("главица", MkPlural.unitLabel(1.0, MeasurementUnit.HEAD))
+        assertEquals("главици", MkPlural.unitLabel(2.0, MeasurementUnit.HEAD))
+        assertEquals("чешне", MkPlural.unitLabel(1.0, MeasurementUnit.CLOVE))
+        assertEquals("чешниња", MkPlural.unitLabel(2.0, MeasurementUnit.CLOVE))
+        assertEquals("лажичка", MkPlural.unitLabel(1.0, MeasurementUnit.TEASPOON))
+        assertEquals("лажички", MkPlural.unitLabel(3.0, MeasurementUnit.TEASPOON))
         assertEquals("парче", MkPlural.unitLabel(1.0, MeasurementUnit.PIECE))
         assertEquals("парчиња", MkPlural.unitLabel(2.0, MeasurementUnit.PIECE))
         assertEquals("парчиња", MkPlural.unitLabel(3.0, MeasurementUnit.PIECE))

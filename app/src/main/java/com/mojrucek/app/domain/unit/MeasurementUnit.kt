@@ -16,7 +16,11 @@ enum class MeasurementUnit(val displayName: String, val group: UnitGroup) {
     LITER("l", UnitGroup.VOLUME),
     PIECE("парче", UnitGroup.COUNT),
     PACKAGE("пакување", UnitGroup.COUNT),
-    CAN("конзерва", UnitGroup.COUNT);
+    CAN("конзерва", UnitGroup.COUNT),
+    TABLESPOON("лажица", UnitGroup.COUNT),
+    TEASPOON("лажичка", UnitGroup.COUNT),
+    CLOVE("чешне", UnitGroup.COUNT),
+    HEAD("главица", UnitGroup.COUNT);
 
     companion object {
         fun fromStorageName(name: String): MeasurementUnit =

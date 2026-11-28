@@ -29,6 +29,22 @@ class UnitConverterTest {
     }
 
     @Test
+    fun `big and small spoons are their own units and never convert`() {
+        assertTrue(UnitConverter.areCompatible(MeasurementUnit.TABLESPOON, MeasurementUnit.TABLESPOON))
+        assertFalse(UnitConverter.areCompatible(MeasurementUnit.TABLESPOON, MeasurementUnit.TEASPOON))
+        assertFalse(UnitConverter.areCompatible(MeasurementUnit.TEASPOON, MeasurementUnit.MILLILITER))
+        assertNull(UnitConverter.convert(1.0, MeasurementUnit.TABLESPOON, MeasurementUnit.TEASPOON))
+    }
+
+    @Test
+    fun `a head of onion counts as a whole piece, one to one`() {
+        assertTrue(UnitConverter.areCompatible(MeasurementUnit.HEAD, MeasurementUnit.PIECE))
+        assertEquals(2.0, UnitConverter.convert(2.0, MeasurementUnit.PIECE, MeasurementUnit.HEAD)!!, 0.0001)
+        assertFalse(UnitConverter.areCompatible(MeasurementUnit.HEAD, MeasurementUnit.PACKAGE))
+        assertFalse(UnitConverter.areCompatible(MeasurementUnit.HEAD, MeasurementUnit.CLOVE))
+    }
+
+    @Test
     fun `different count units are never compatible`() {
         assertFalse(UnitConverter.areCompatible(MeasurementUnit.PIECE, MeasurementUnit.PACKAGE))
         assertNull(UnitConverter.convert(2.0, MeasurementUnit.PIECE, MeasurementUnit.PACKAGE))

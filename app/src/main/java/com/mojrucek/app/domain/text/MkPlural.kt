@@ -47,6 +47,10 @@ object MkPlural {
         MeasurementUnit.PIECE -> wordFor(amount, "парче", "парчиња")
         MeasurementUnit.PACKAGE -> wordFor(amount, "пакување", "пакувања")
         MeasurementUnit.CAN -> wordFor(amount, "конзерва", "конзерви")
+        MeasurementUnit.TABLESPOON -> wordFor(amount, "лажица", "лажици")
+        MeasurementUnit.TEASPOON -> wordFor(amount, "лажичка", "лажички")
+        MeasurementUnit.CLOVE -> wordFor(amount, "чешне", "чешниња")
+        MeasurementUnit.HEAD -> wordFor(amount, "главица", "главици")
         else -> unit.displayName
     }
 }

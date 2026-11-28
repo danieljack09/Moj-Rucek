@@ -42,6 +42,10 @@ const UNITS = {
   PIECE: 'парче',
   PACKAGE: 'пакување',
   CAN: 'конзерва',
+  TABLESPOON: 'лажица',
+  TEASPOON: 'лажичка',
+  CLOVE: 'чешне',
+  HEAD: 'главица',
 };
 
 module.exports = { INGREDIENT_CATEGORIES, RECIPE_CATEGORIES, UNITS };
