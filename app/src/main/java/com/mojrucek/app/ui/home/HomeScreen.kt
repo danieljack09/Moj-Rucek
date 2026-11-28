@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -89,6 +90,7 @@ import com.mojrucek.app.ui.theme.Spacing
 fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenSettings: () -> Unit,
+    onOpenAssistant: () -> Unit,
     onOpenRecipe: (Long) -> Unit,
     onOpenPlanner: () -> Unit,
     /** Opens the Planner straight on the meal choice for this day (1 = Monday ... 7 = Sunday) of the current week. */
@@ -124,7 +126,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(Spacing.betweenSections)
         ) {
             item {
-                HomeHeader(onOpenSettings = onOpenSettings)
+                HomeHeader(onOpenSettings = onOpenSettings, onOpenAssistant = onOpenAssistant)
             }
 
             item {
@@ -191,7 +193,7 @@ fun HomeScreen(
  * as the headlineLarge screen title, and Settings as a trailing circle button.
  */
 @Composable
-private fun HomeHeader(onOpenSettings: () -> Unit) {
+private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -210,6 +212,8 @@ private fun HomeHeader(onOpenSettings: () -> Unit) {
                 modifier = Modifier.semantics { heading() }
             )
         }
+        Spacer(Modifier.width(8.dp))
+        CircleIconButton(Icons.Outlined.Lightbulb, contentDescription = "Помошник", onClick = onOpenAssistant)
         Spacer(Modifier.width(8.dp))
         CircleIconButton(Icons.Outlined.Settings, contentDescription = "Поставки", onClick = onOpenSettings)
     }

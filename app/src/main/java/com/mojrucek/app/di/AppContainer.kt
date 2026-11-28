@@ -83,6 +83,9 @@ class AppContainer(context: Context) {
         com.mojrucek.app.session.HttpGenerationServer(), authRepository, unlockedDetailsRepository, limitStateStore, pendingListRequests
     )
 
+    /** The assistant ("Помошник"): reads the account's own data and writes the plan the user accepts. */
+    val assistantRepository = com.mojrucek.app.repository.AssistantRepository(recipeRepository, ingredientRepository, plannerRepository, settingsRepository)
+
     // Sync (docs/sync-plan.md): one snapshot per account on the server, decided by the coordinator, run by the service.
     private val syncStateStore = com.mojrucek.app.sync.SharedPreferencesSyncStateStore(context)
     private val syncSafetyCopy = com.mojrucek.app.sync.FileSafetyCopy(context)

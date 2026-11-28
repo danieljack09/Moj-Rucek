@@ -16,6 +16,9 @@ sealed class Dest(val route: String) {
     data object Shopping : Dest("shopping")
     data object Settings : Dest("settings")
 
+    /** The rule-based assistant with four ready-made questions. */
+    data object Assistant : Dest("assistant")
+
     data object RecipeDetail : Dest("recipe/{recipeId}") {
         fun path(recipeId: Long) = "recipe/$recipeId"
     }

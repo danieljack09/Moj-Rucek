@@ -133,6 +133,26 @@ fun MojRucekNavHost(container: AppContainer) {
             popEnterTransition = { fadeIn(tween(NAV_FADE_MILLIS)) },
             popExitTransition = { fadeOut(tween(NAV_FADE_MILLIS)) }
         ) {
+            composable(Dest.Assistant.route) {
+                val vm: com.mojrucek.app.ui.assistant.AssistantViewModel = viewModel(factory = GenericViewModelFactory {
+                    com.mojrucek.app.ui.assistant.AssistantViewModel(
+                        container.assistantRepository, container.listPermission, { container.authRepository.currentUid }
+                    )
+                })
+                com.mojrucek.app.ui.assistant.AssistantScreen(
+                    viewModel = vm,
+                    onBack = { navController.popBackStack() },
+                    onOpenRecipe = { id -> navController.navigate(Dest.RecipeDetail.path(id)) },
+                    onOpenPlanner = {
+                        navController.navigate(Dest.Planner.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
+            }
+
             composable(Dest.Home.route) {
                 val vm: HomeViewModel = viewModel(factory = GenericViewModelFactory {
                     HomeViewModel(container.recipeRepository, container.ingredientRepository, container.plannerRepository, container.settingsRepository, container.shoppingListRepository)
@@ -140,6 +160,7 @@ fun MojRucekNavHost(container: AppContainer) {
                 HomeScreen(
                     viewModel = vm,
                     onOpenSettings = { navController.navigate(Dest.Settings.route) },
+                    onOpenAssistant = { navController.navigate(Dest.Assistant.route) },
                     onOpenRecipe = { id -> navController.navigate(Dest.RecipeDetail.path(id)) },
                     onOpenPlanner = {
                         navController.navigate(Dest.Planner.route) {
