@@ -272,11 +272,16 @@ fun MojRucekNavHost(container: AppContainer) {
                 val accountVm: AccountViewModel = viewModel(factory = GenericViewModelFactory {
                     AccountViewModel(container.authRepository, container.accountSwitchRepository)
                 })
-                SettingsScreen(vm, onBack = { navController.popBackStack() }, accountCard = {
+                SettingsScreen(
+                    vm, onBack = { navController.popBackStack() },
+                    themeMode = container.themePreference.mode,
+                    onThemeMode = container.themePreference::set,
+                    accountCard = {
                     AccountCard(accountVm, guestLine = guestSettingsLine(container))
                     SyncCard(container)
                     DeleteAccountSection(container)
-                })
+                    }
+                )
             }
 
             composable(Dest.RecipeNew.route) {

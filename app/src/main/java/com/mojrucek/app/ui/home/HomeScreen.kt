@@ -18,6 +18,17 @@ import com.mojrucek.app.ui.recipes.RecipeThumb
 import com.mojrucek.app.ui.components.AppProgressIndicator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.mojrucek.app.domain.usecase.WeekCalculator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -189,33 +200,36 @@ fun HomeScreen(
 }
 
 /**
- * The reference's "Let's cook a masterpiece" block: the app name as a small line, the greeting
- * as the headlineLarge screen title, and Settings as a trailing circle button.
+ * The reference's "Let's cook a masterpiece" block, kept light: one small row with the app name and the two circle
+ * buttons (assistant, settings), and the greeting under it at the full width as the screen title.
  */
 @Composable
 private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Мој Ручек",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Што ќе готвиме денес?",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.semantics { heading() }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var hintSeen by remember { mutableStateOf(AssistantHint.isSeen(context)) }
+            // The ring keeps pulsing until the assistant has been opened once, so new users notice it.
+            CircleIconButton(
+                Icons.Outlined.Lightbulb,
+                contentDescription = "Помошник",
+                onClick = { AssistantHint.markSeen(context); hintSeen = true; onOpenAssistant() },
+                pulse = !hintSeen
             )
+            CircleIconButton(Icons.Outlined.Settings, contentDescription = "Поставки", onClick = onOpenSettings)
         }
-        Spacer(Modifier.width(8.dp))
-        CircleIconButton(Icons.Outlined.Lightbulb, contentDescription = "Помошник", onClick = onOpenAssistant)
-        Spacer(Modifier.width(8.dp))
-        CircleIconButton(Icons.Outlined.Settings, contentDescription = "Поставки", onClick = onOpenSettings)
+        Text(
+            "Што ќе готвиме денес?",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.semantics { heading() }
+        )
     }
 }
 
@@ -226,19 +240,19 @@ private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit) 
  */
 @Composable
 private fun TodayLunchCard(today: TodayMealUi?, onChangeClick: () -> Unit, onOpenRecipe: (Long) -> Unit) {
+    // One button ("pick" / "change"); with a meal planned the whole card opens that recipe, so no second link is needed.
     PromoCard(
-        title = today?.recipeName ?: "🍽️ Денешен ручек",
-        subtitle = if (today == null) "Нема избрано јадење за денес." else "🍽️ Денешен ручек",
+        title = today?.recipeName ?: "Денешен ручек",
+        subtitle = if (today == null) "Нема избрано јадење за денес." else "Денешен ручек",
         buttonLabel = if (today == null) "Избери јадење" else "Промени",
         onButtonClick = onChangeClick,
-        secondaryButtonLabel = if (today != null) "Отвори рецепт" else null,
-        onSecondaryButtonClick = today?.let { { onOpenRecipe(it.recipeId) } },
-        textWidthFraction = 0.62f,
-        imageBleed = 36.dp
+        textWidthFraction = 0.64f,
+        imageBleed = 16.dp,
+        onClick = today?.let { { onOpenRecipe(it.recipeId) } }
     ) {
         // TodayMealUi (HomeViewModel) carries only the recipe id and name, no photo or category,
         // so this is the generic recipe icon on a dish-like circle.
-        DishCircle(icon = (null as RecipeCategory?).icon(), size = 148.dp)
+        DishCircle(icon = (null as RecipeCategory?).icon(), size = 108.dp)
     }
 }
 
@@ -265,21 +279,25 @@ private fun WeekPreview(
 ) {
     // The planned day whose preview sheet is open; null when closed.
     var previewDay by remember { mutableStateOf<Int?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader("Оваа недела")
-        // Monday to Saturday two per row, Sunday as one wide tile.
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val onDayClick: (WeekDayUi) -> Unit = { day ->
-                // Planned day: the meal preview sheet. Empty day: straight to choosing the meal for that day.
-                if (day.meal != null) previewDay = day.dayOfWeek else onPickMealForDay(day.dayOfWeek)
-            }
-            days.filter { it.dayOfWeek <= 6 }.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { day -> DayTile(day, { onDayClick(day) }, Modifier.weight(1f)) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            days.firstOrNull { it.dayOfWeek == 7 }?.let { day -> DayTile(day, { onDayClick(day) }, Modifier.fillMaxWidth()) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val planned = days.count { it.meal != null }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionHeader("Оваа недела", modifier = Modifier.weight(1f))
+            WeekProgress(planned = planned, total = days.size.coerceAtLeast(7))
+        }
+        // A row of day cards to swipe through, starting at today.
+        val onDayClick: (WeekDayUi) -> Unit = { day ->
+            // Planned day: the meal preview sheet. Empty day: straight to choosing the meal for that day.
+            if (day.meal != null) previewDay = day.dayOfWeek else onPickMealForDay(day.dayOfWeek)
+        }
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = days.indexOfFirst { it.isToday }.coerceAtLeast(0))
+        LazyRow(
+            state = listState,
+            flingBehavior = rememberSnapFlingBehavior(listState),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(days, key = { it.dayOfWeek }) { day -> DayCard(day, { onDayClick(day) }) }
         }
     }
 
@@ -383,59 +401,128 @@ private fun MealPreviewSheet(
     }
 }
 
+/** "3 од 7 планирани": how much of the week already has a meal. */
+@Composable
+private fun WeekProgress(planned: Int, total: Int) {
+    Surface(shape = PillShape, color = MojRucekTheme.colors.greenContainer) {
+        Text(
+            "$planned од $total планирани",
+            style = MaterialTheme.typography.labelLarge,
+            color = MojRucekTheme.colors.darkOlive,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
 /**
- * One day of the week grid: the day name on top (small), the meal name taking most of the tile (up to three lines).
- * Today = green with a darkOlive outline, planned = card fill, empty = greenContainer with "Избери јадење".
+ * One day as a card: the short day name and the date on top, the dish in the middle (photo or icon, or a "+" for an empty day) and
+ * the recipe with its time and pantry coverage under it. Today = green with a darkOlive outline and a "Денес" badge, a planned day =
+ * card fill, an empty day = a dashed outline; days already past are dimmed.
  */
 @Composable
-private fun DayTile(day: WeekDayUi, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun DayCard(day: WeekDayUi, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MojRucekTheme.colors
     val meal = day.meal
-    val fill = when {
+    val dayName = MacedonianDayNames[day.dayOfWeek - 1]
+    val past = day.date?.isBefore(WeekCalculator.today()) == true
+    val container = when {
         day.isToday -> colors.green
         meal != null -> colors.card
-        else -> colors.greenContainer
+        else -> Color.Transparent
     }
     val textColor = if (day.isToday) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface
-    val dayName = MacedonianDayNames[day.dayOfWeek - 1]
-    val description = dayName + (meal?.let { ": ${it.recipeName}" } ?: "")
+    val softText = if (day.isToday) textColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val dashColor = colors.darkOlive.copy(alpha = 0.45f)
+    val description = if (meal != null) "$dayName: ${meal.recipeName}" else "$dayName: нема избрано јадење"
+    val shape = MaterialTheme.shapes.large
     Surface(
         onClick = onClick,
-        modifier = modifier.height(100.dp).semantics { contentDescription = description },
-        shape = MaterialTheme.shapes.large,
-        color = fill,
+        modifier = modifier
+            .width(150.dp)
+            .height(204.dp)
+            .alpha(if (past) 0.6f else 1f)
+            .semantics { contentDescription = description },
+        shape = shape,
+        color = container,
         contentColor = textColor,
         border = if (day.isToday) BorderStroke(2.dp, colors.darkOlive) else null
     ) {
         Column(
-            // The tile's own description ("Четврток: Тавче гравче") replaces the visible texts for TalkBack.
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp).clearAndSetSemantics {},
-            horizontalAlignment = Alignment.Start
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (meal == null && !day.isToday) Modifier.drawBehind {
+                        drawRoundRect(
+                            color = dashColor,
+                            cornerRadius = CornerRadius(20.dp.toPx()),
+                            style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f)))
+                        )
+                    } else Modifier
+                )
+                .padding(14.dp)
+                // The card's own description ("Четврток: Тавче гравче") replaces the visible texts for TalkBack.
+                .clearAndSetSemantics {}
         ) {
-            Text(
-                dayName,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (day.isToday) textColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (meal != null) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(dayName.take(3).uppercase(), style = MaterialTheme.typography.labelMedium, color = softText, maxLines = 1)
                     Text(
-                        meal.recipeName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Text(
-                        "Избери јадење",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (day.isToday) textColor else MaterialTheme.colorScheme.onSurfaceVariant
+                        day.date?.dayOfMonth?.toString() ?: "",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = textColor,
+                        maxLines = 1
                     )
                 }
+                if (day.isToday) {
+                    Surface(shape = PillShape, color = colors.darkOlive) {
+                        Text(
+                            "Денес",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.greenContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                if (meal != null) {
+                    // A light ring around the dish, so the icon never melts into a green card.
+                    Box(Modifier.size(80.dp).clip(CircleShape).background(colors.greenContainer), contentAlignment = Alignment.Center) {
+                        RecipeThumb(day.preview?.imageUri, day.preview?.category, size = 72.dp)
+                    }
+                } else {
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape).background(colors.greenContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = colors.darkOlive, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+            if (meal != null) {
+                Text(meal.recipeName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                day.preview?.let { p ->
+                    val time = if (p.totalTimeMinutes > 0) "${p.totalTimeMinutes} мин · " else ""
+                    Text(
+                        "$time${p.coveredIngredients}/${p.totalIngredients}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (p.readiness == Readiness.CAN_COOK_NOW && !day.isToday) MaterialTheme.colorScheme.primary else softText,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Text("Додади јадење", style = MaterialTheme.typography.bodyMedium, color = softText, maxLines = 1)
             }
         }
     }
+}
+
+/** Remembers (on this phone) that the assistant has been opened, so its button stops pulsing. */
+private object AssistantHint {
+    private const val PREFS = "hints"
+    private const val KEY = "assistant_seen"
+    fun isSeen(context: android.content.Context) = context.getSharedPreferences(PREFS, 0).getBoolean(KEY, false)
+    fun markSeen(context: android.content.Context) { context.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY, true).apply() }
 }
 
 @Composable

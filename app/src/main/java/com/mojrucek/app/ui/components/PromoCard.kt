@@ -1,6 +1,7 @@
 package com.mojrucek.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,8 @@ fun PromoCard(
     onSecondaryButtonClick: (() -> Unit)? = null,
     textWidthFraction: Float = 0.6f,
     imageBleed: Dp = 28.dp,
+    /** When set, the whole card can be tapped (for example to open the recipe it shows). */
+    onClick: (() -> Unit)? = null,
     image: (@Composable BoxScope.() -> Unit)? = null
 ) {
     val onGreen = MaterialTheme.colorScheme.onSecondary
@@ -53,6 +56,7 @@ fun PromoCard(
             .heightIn(min = 140.dp)
             .clip(MaterialTheme.shapes.large)
             .background(MojRucekTheme.colors.green)
+            .then(if (onClick != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick) else Modifier)
     ) {
         if (image != null) {
             Box(
@@ -75,7 +79,7 @@ fun PromoCard(
             }
             if (buttonLabel != null && onButtonClick != null) {
                 Spacer(Modifier.height(16.dp))
-                PrimaryPillButton(buttonLabel, onClick = onButtonClick)
+                PrimaryPillButton(buttonLabel, onClick = onButtonClick, compact = true)
             }
             if (secondaryButtonLabel != null && onSecondaryButtonClick != null) {
                 Spacer(Modifier.height(4.dp))

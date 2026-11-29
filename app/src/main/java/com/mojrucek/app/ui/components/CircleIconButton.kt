@@ -1,6 +1,9 @@
 package com.mojrucek.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,12 +44,44 @@ fun CircleIconButton(
     enabled: Boolean = true,
     containerColor: Color = MojRucekTheme.colors.greenContainer,
     iconTint: Color = MojRucekTheme.colors.darkOlive,
-    circleSize: Dp = 40.dp
+    circleSize: Dp = 40.dp,
+    /** A soft ring that keeps spreading out from the button, to draw the eye (off when the phone has animations switched off). */
+    pulse: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val motionAllowed = remember {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    val pulsing = pulse && motionAllowed && enabled
+    val accent = MaterialTheme.colorScheme.primary
+    val phase = if (pulsing) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                androidx.compose.animation.core.RepeatMode.Restart
+            ),
+            label = "pulsePhase"
+        ).value
+    } else 0f
     Box(
         modifier = modifier
             .size(48.dp)
+            .drawBehind {
+                if (pulsing) {
+                    val base = circleSize.toPx() / 2f
+                    for (offset in listOf(0f, 0.5f)) {        // two rings, half a turn apart
+                        val p = (phase + offset) % 1f
+                        drawCircle(
+                            color = accent.copy(alpha = 0.5f * (1f - p)),
+                            radius = base + base * 0.75f * p,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -67,7 +102,7 @@ fun CircleIconButton(
             Icon(
                 icon,
                 contentDescription = contentDescription,
-                tint = if (enabled) iconTint else iconTint.copy(alpha = 0.38f),
+                tint = if (!enabled) iconTint.copy(alpha = 0.38f) else if (pulsing) accent else iconTint,
                 modifier = Modifier.size(circleSize / 2)
             )
         }

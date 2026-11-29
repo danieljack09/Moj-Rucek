@@ -51,7 +51,9 @@ fun PrimaryPillButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    /** A smaller button (40dp, less side padding) for use inside cards. */
+    compact: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     PillButtonBase(
@@ -63,7 +65,9 @@ fun PrimaryPillButton(
         icon = icon,
         container = if (enabled) colors.primary else MojRucekTheme.colors.accentSoft,
         content = colors.onPrimary,
-        border = null
+        border = null,
+        minHeight = if (compact) 40.dp else PillButtonHeight,
+        contentPadding = if (compact) PaddingValues(horizontal = 18.dp, vertical = 4.dp) else PaddingValues(horizontal = 24.dp, vertical = 8.dp)
     )
 }
 
