@@ -83,6 +83,9 @@ class AppContainer(context: Context) {
         com.mojrucek.app.session.HttpGenerationServer(), authRepository, unlockedDetailsRepository, limitStateStore, pendingListRequests
     )
 
+    /** Light, dark or like the phone: the user's choice from Settings, kept on this phone. */
+    val themePreference = com.mojrucek.app.ui.theme.ThemePreference(context.getSharedPreferences("ui", Context.MODE_PRIVATE))
+
     /** The assistant ("Помошник"): reads the account's own data and writes the plan the user accepts. */
     val assistantRepository = com.mojrucek.app.repository.AssistantRepository(recipeRepository, ingredientRepository, plannerRepository, settingsRepository)
 

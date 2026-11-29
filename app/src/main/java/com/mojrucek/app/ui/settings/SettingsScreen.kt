@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -78,6 +80,8 @@ import com.mojrucek.app.domain.text.MkPlural
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
+    themeMode: com.mojrucek.app.ui.theme.ThemeMode = com.mojrucek.app.ui.theme.ThemeMode.SYSTEM,
+    onThemeMode: (com.mojrucek.app.ui.theme.ThemeMode) -> Unit = {},
     accountCard: @Composable () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -208,6 +212,16 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                // Appearance: like the phone (default), always light, or always dark; applies at once.
+                SectionCard(
+                    fill = SectionCardFill.GreenContainer,
+                    contentPadding = PaddingValues(horizontal = Spacing.cardPadding, vertical = 4.dp)
+                ) {
+                    SettingsRow(title = "Изглед", caption = "Како телефонот, или секогаш светла или темна.")
+                    ThemeModeSelector(mode = themeMode, onModeChange = onThemeMode)
+                    Spacer(Modifier.height(Spacing.betweenCards))
                 }
 
                 // Catalog: heading, explanation, and the sync action as a list row.
@@ -351,6 +365,26 @@ private fun ReminderModeSelector(mode: String, onModeChange: (String) -> Unit) {
             onClick = { onModeChange(AppSettings.ReminderMode.DAILY) },
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+/** Three segments: the phone's setting, always light, always dark. Same look as the reminder-mode selector. */
+@Composable
+private fun ThemeModeSelector(mode: com.mojrucek.app.ui.theme.ThemeMode, onModeChange: (com.mojrucek.app.ui.theme.ThemeMode) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PillShape)
+            .background(MaterialTheme.colorScheme.background)
+            .padding(4.dp)
+    ) {
+        listOf(
+            com.mojrucek.app.ui.theme.ThemeMode.SYSTEM to "Системска",
+            com.mojrucek.app.ui.theme.ThemeMode.LIGHT to "Светла",
+            com.mojrucek.app.ui.theme.ThemeMode.DARK to "Темна"
+        ).forEach { (value, label) ->
+            ModeSegment(label = label, selected = mode == value, onClick = { onModeChange(value) }, modifier = Modifier.weight(1f))
+        }
     }
 }
 
