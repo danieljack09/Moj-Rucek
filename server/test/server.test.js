@@ -11,7 +11,15 @@ const path = require('node:path');
 
 let nextPort = 3300 + Math.floor(Math.random() * 400);
 
-async function startServer(env = {}) {
+async function startServer(env = {}, attempt = 1) {
+  try { return await startServerOnce(env); }
+  catch (err) {
+    // a port that something else on the machine already uses: try the next ones instead of failing the test
+    if (attempt < 5 && /EADDRINUSE|address already in use/i.test(String(err.message))) return startServer(env, attempt + 1);
+    throw err;
+  }
+}
+async function startServerOnce(env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rucek-test-'));
   const port = nextPort++;
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
@@ -533,5 +541,299 @@ test('a server that already holds pictures from before the framing existed is up
     const c = await catalogRecipe(srv, r.id);
     assert.equal(c.imageFocusX, 0.2);
     assert.equal(c.imageFocusY, 0.9);
+  } finally { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- admin: ingredient categories, ingredient review, recipe review ----------
+
+async function adm(srv, cookie, method, p, body) {
+  const res = await fetch(srv.base + '/admin/api/' + p, {
+    method, headers: { cookie, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+const addIngredient = (srv, cookie, name, category = 'ZACINI', defaultUnit = 'GRAM') => adm(srv, cookie, 'POST', 'ingredients', { name, category, defaultUnit });
+const catalogOf = async (srv, since = 0) => (await call(srv, 'GET', '/api/catalog?since=' + since)).body;
+const findIngredient = async (srv, cookie, name) => (await adm(srv, cookie, 'GET', 'ingredients')).body.find((i) => i.name === name);
+
+test('the category list holds the 13 built-in categories with their ingredient counts, and only an admin may see or change it', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const list = (await adm(srv, cookie, 'GET', 'ingredient-categories')).body;
+    assert.equal(list.length, 13);
+    assert.ok(list.every((c) => c.builtin && c.key === c.appGroup));
+    assert.equal(list.find((c) => c.key === 'DRUGO').label, 'Друго');
+    assert.ok(list.find((c) => c.key === 'ZACINI').count > 0, 'the built-in ingredient list is seeded, so spices are counted');
+    assert.equal((await call(srv, 'GET', '/admin/api/ingredient-categories')).status, 401);
+    assert.equal((await fetch(srv.base + '/admin/api/ingredient-categories', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"label":"X","appGroup":"DRUGO"}' })).status, 401);
+    const meta = (await adm(srv, cookie, 'GET', 'meta')).body;
+    assert.equal(meta.ingredientCategories.ZACINI, 'Зачини');
+    assert.equal(meta.ingredientCategoryList.length, 13);
+  } finally { await srv.stop(); }
+});
+
+test('an own category needs a name and one of the built-in categories to appear under in the app; names must be new', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const ok = await adm(srv, cookie, 'POST', 'ingredient-categories', { label: '  сирења ', appGroup: 'MLECNI_PROIZVODI' });
+    assert.equal(ok.status, 201);
+    assert.deepEqual([ok.body.label, ok.body.appGroup, ok.body.builtin, ok.body.count], ['Сирења', 'MLECNI_PROIZVODI', false, 0]);
+    assert.match(ok.body.key, /^C\d+$/);
+    const keys = (await adm(srv, cookie, 'GET', 'ingredient-categories')).body.map((c) => c.key);
+    assert.equal(keys.length, 14);
+    assert.equal(keys[keys.length - 1], ok.body.key, 'own categories come after the built-in ones');
+
+    for (const bad of [
+      { label: '', appGroup: 'DRUGO' }, { label: '   ', appGroup: 'DRUGO' }, { label: 'а'.repeat(41), appGroup: 'DRUGO' }, { appGroup: 'DRUGO' },
+      { label: 'Нова', appGroup: 'NE_POSTOI' }, { label: 'Нова', appGroup: ok.body.key }, { label: 'Нова' },
+    ]) assert.equal((await adm(srv, cookie, 'POST', 'ingredient-categories', bad)).status, 400, JSON.stringify(bad));
+    for (const dup of ['Сирења', 'СИРЕЊА', ' сирења ', 'Зачини', 'друго']) {
+      assert.equal((await adm(srv, cookie, 'POST', 'ingredient-categories', { label: dup, appGroup: 'DRUGO' })).status, 409, dup);
+    }
+    assert.equal((await adm(srv, cookie, 'GET', 'ingredient-categories')).body.length, 14, 'nothing was added by the refused ones');
+  } finally { await srv.stop(); }
+});
+
+test('an ingredient can be put in an own category; phones are told the built-in group it appears under, never the own key', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const cat = (await adm(srv, cookie, 'POST', 'ingredient-categories', { label: 'Сирења', appGroup: 'MLECNI_PROIZVODI' })).body;
+    assert.equal((await addIngredient(srv, cookie, 'Бело сирење', cat.key, 'GRAM')).status, 201);
+    assert.equal((await addIngredient(srv, cookie, 'Нешто', 'NE_POSTOI')).status, 400);
+
+    const admin = await findIngredient(srv, cookie, 'Бело сирење');
+    assert.equal(admin.category, cat.key, 'the admin sees the real category');
+    assert.equal(admin.appCategory, 'MLECNI_PROIZVODI');
+    const phone = (await catalogOf(srv)).ingredients.find((i) => i.name === 'Бело сирење');
+    assert.equal(phone.category, 'MLECNI_PROIZVODI', 'the app only knows its built-in categories');
+    assert.ok(!JSON.stringify(await catalogOf(srv)).includes(cat.key + '"'), 'the own key never reaches the app');
+    assert.equal((await adm(srv, cookie, 'GET', 'ingredient-categories')).body.find((c) => c.key === cat.key).count, 1);
+  } finally { await srv.stop(); }
+});
+
+test('an own category can be renamed or moved to another app group (phones re-fetch its ingredients); built-in ones cannot be changed', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const cat = (await adm(srv, cookie, 'POST', 'ingredient-categories', { label: 'Сирења', appGroup: 'MLECNI_PROIZVODI' })).body;
+    await addIngredient(srv, cookie, 'Бело сирење', cat.key);
+    const t0 = (await catalogOf(srv)).serverTime;
+    await new Promise((r) => setTimeout(r, 5));
+
+    const renamed = await adm(srv, cookie, 'PUT', 'ingredient-categories/' + cat.key, { label: 'Сирења и кашкавал', appGroup: 'MLECNI_PROIZVODI' });
+    assert.equal(renamed.body.label, 'Сирења и кашкавал');
+    assert.equal((await catalogOf(srv, t0)).ingredients.length, 0, 'only a new name: phones have nothing new to fetch');
+
+    const moved = await adm(srv, cookie, 'PUT', 'ingredient-categories/' + cat.key, { label: 'Сирења и кашкавал', appGroup: 'DRUGO' });
+    assert.equal(moved.body.appGroup, 'DRUGO');
+    assert.equal(moved.body.count, 1);
+    const fetched = (await catalogOf(srv, t0)).ingredients;
+    assert.deepEqual(fetched.map((i) => [i.name, i.category]), [['Бело сирење', 'DRUGO']]);
+
+    assert.equal((await adm(srv, cookie, 'PUT', 'ingredient-categories/ZACINI', { label: 'Нешто', appGroup: 'DRUGO' })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'ingredient-categories/C99', { label: 'Нешто', appGroup: 'DRUGO' })).status, 404);
+    assert.equal((await adm(srv, cookie, 'PUT', 'ingredient-categories/' + cat.key, { label: 'Зачини', appGroup: 'DRUGO' })).status, 409);
+    assert.equal((await adm(srv, cookie, 'PUT', 'ingredient-categories/' + cat.key, { label: '', appGroup: 'DRUGO' })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'ingredient-categories/' + cat.key, { label: 'Ок', appGroup: cat.key })).status, 400);
+    assert.equal((await adm(srv, cookie, 'GET', 'ingredient-categories')).body.find((c) => c.key === cat.key).label, 'Сирења и кашкавал', 'refused changes left it as it was');
+  } finally { await srv.stop(); }
+});
+
+test('deleting an own category: built-in ones are protected, ingredients in it must be moved, an empty one just goes', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    assert.equal((await adm(srv, cookie, 'DELETE', 'ingredient-categories/ZACINI')).status, 400);
+    assert.equal((await adm(srv, cookie, 'DELETE', 'ingredient-categories/C99')).status, 404);
+
+    const empty = (await adm(srv, cookie, 'POST', 'ingredient-categories', { label: 'Празна', appGroup: 'DRUGO' })).body;
+    assert.equal((await adm(srv, cookie, 'DELETE', 'ingredient-categories/' + empty.key)).status, 200);
+    assert.ok(!(await adm(srv, cookie, 'GET', 'ingredient-categories')).body.some((c) => c.key === empty.key));
+
+    const cat = (await adm(srv, cookie, 'POST', 'ingredient-categories', { label: 'Сирења', appGroup: 'MLECNI_PROIZVODI' })).body;
+    await addIngredient(srv, cookie, 'Бело сирење', cat.key);
+    await addIngredient(srv, cookie, 'Тестен кашкавал', cat.key);
+    const refused = await adm(srv, cookie, 'DELETE', 'ingredient-categories/' + cat.key);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.count, 2);
+    assert.equal((await adm(srv, cookie, 'DELETE', `ingredient-categories/${cat.key}?moveTo=${cat.key}`)).status, 400);
+    assert.equal((await adm(srv, cookie, 'DELETE', `ingredient-categories/${cat.key}?moveTo=NE_POSTOI`)).status, 400);
+    assert.ok((await adm(srv, cookie, 'GET', 'ingredient-categories')).body.some((c) => c.key === cat.key), 'still there after the refused ones');
+
+    const t0 = (await catalogOf(srv)).serverTime;
+    await new Promise((r) => setTimeout(r, 5));
+    const done = await adm(srv, cookie, 'DELETE', `ingredient-categories/${cat.key}?moveTo=MLECNI_PROIZVODI`);
+    assert.deepEqual(done.body, { ok: true, moved: 2 });
+    assert.equal((await findIngredient(srv, cookie, 'Тестен кашкавал')).category, 'MLECNI_PROIZVODI');
+    assert.equal((await catalogOf(srv, t0)).ingredients.length, 2, 'phones fetch the moved ingredients');
+    assert.ok(!(await adm(srv, cookie, 'GET', 'ingredient-categories')).body.some((c) => c.key === cat.key));
+  } finally { await srv.stop(); }
+});
+
+test('a deleted ingredient never blocks deleting its category, and the category key never dangles', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const cat = (await adm(srv, cookie, 'POST', 'ingredient-categories', { label: 'Времена', appGroup: 'ZACINI' })).body;
+    const made = (await addIngredient(srv, cookie, 'Само за бришење', cat.key)).body;
+    await adm(srv, cookie, 'DELETE', 'ingredients/' + made.id);
+    assert.equal((await adm(srv, cookie, 'DELETE', 'ingredient-categories/' + cat.key)).status, 200, 'no live ingredient uses it');
+    // adding the same name again revives it, and it must be given a category that exists
+    assert.equal((await addIngredient(srv, cookie, 'Само за бришење', cat.key)).status, 400);
+    assert.equal((await addIngredient(srv, cookie, 'Само за бришење', 'ZACINI')).status, 201);
+  } finally { await srv.stop(); }
+});
+
+test('many ingredients can be moved to a category at once: only the ones that change are touched, and bad requests change nothing', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const a = (await addIngredient(srv, cookie, 'Првa', 'DRUGO')).body;
+    const b = (await addIngredient(srv, cookie, 'Втора', 'ZACINI')).body;
+    const c = (await addIngredient(srv, cookie, 'Трета', 'DRUGO')).body;
+    await adm(srv, cookie, 'DELETE', 'ingredients/' + c.id);
+    const t0 = (await catalogOf(srv)).serverTime;
+    await new Promise((r) => setTimeout(r, 5));
+
+    const res = await adm(srv, cookie, 'PUT', 'ingredients/bulk-category', { ids: [a.id, b.id, c.id], category: 'ZACINI' });
+    assert.deepEqual(res.body, { moved: 1 }, 'b already was a spice and c is deleted');
+    assert.equal((await findIngredient(srv, cookie, 'Првa')).category, 'ZACINI');
+    assert.deepEqual((await catalogOf(srv, t0)).ingredients.filter((i) => !i.deleted).map((i) => i.name), ['Првa']);
+
+    // two that really change, then the same again: exactly 2, then exactly 0
+    const d = (await addIngredient(srv, cookie, 'Четврта', 'DRUGO')).body;
+    const e = (await addIngredient(srv, cookie, 'Петта', 'DRUGO')).body;
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'ingredients/bulk-category', { ids: [d.id, e.id, b.id], category: 'OVOSJE' })).body, { moved: 3 });
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'ingredients/bulk-category', { ids: [d.id, e.id], category: 'OVOSJE' })).body, { moved: 0 }, 'already there: nothing moves');
+
+    for (const bad of [{ ids: [], category: 'ZACINI' }, { ids: 'x', category: 'ZACINI' }, { ids: [1.5], category: 'ZACINI' }, { ids: ['1'], category: 'ZACINI' },
+      { ids: [a.id], category: 'NE_POSTOI' }, { ids: [a.id] }, { ids: Array.from({ length: 501 }, (_, i) => i + 1), category: 'ZACINI' }]) {
+      assert.equal((await adm(srv, cookie, 'PUT', 'ingredients/bulk-category', bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+    }
+    assert.equal((await fetch(srv.base + '/admin/api/ingredients/bulk-category', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+    assert.equal((await adm(srv, cookie, 'GET', 'ingredients/bulk-category')).status, 404, 'only PUT');
+  } finally { await srv.stop(); }
+});
+
+test('the admin ingredient list says how many recipes use each one (names compared ignoring letter case) and marks the ones with no category', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    await addIngredient(srv, cookie, 'Тестна паста', 'ZITARICI_I_TESTENINI');
+    await addIngredient(srv, cookie, 'Без категорија', 'DRUGO');
+    for (const [name, lines] of [['Р1', [{ name: 'тестна ПАСТА', quantity: 1, unit: 'GRAM' }]], ['Р2', [{ name: 'Тестна паста', quantity: 2, unit: 'GRAM' }, { name: 'Тестна паста', quantity: 3, unit: 'GRAM' }]]]) {
+      await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name, ingredients: lines });
+    }
+    const gone = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Р3 избришан', ingredients: [{ name: 'Тестна паста', quantity: 1, unit: 'GRAM' }] })).body;
+    await adm(srv, cookie, 'DELETE', 'recipes/' + gone.id);
+
+    const paste = await findIngredient(srv, cookie, 'Тестна паста');
+    assert.equal(paste.recipeCount, 2, 'two recipes (a recipe using it twice counts once, a deleted recipe not at all)');
+    assert.equal(paste.noCategory, false);
+    assert.equal(paste.appCategory, 'ZITARICI_I_TESTENINI');
+    const bare = await findIngredient(srv, cookie, 'Без категорија');
+    assert.equal(bare.noCategory, true);
+    assert.equal(bare.recipeCount, 0);
+    assert.equal((await adm(srv, cookie, 'GET', 'ingredients')).body.every((i) => typeof i.recipeCount === 'number' && typeof i.noCategory === 'boolean'), true);
+  } finally { await srv.stop(); }
+});
+
+test('what the recipes use but the ingredient list lacks is listed, most used first, with a sensible unit; adding names takes them off the list', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    await addIngredient(srv, cookie, 'Има ја', 'DRUGO');
+    const line = (name, unit, quantity = 1) => ({ name, quantity, unit });
+    await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Супа од зеленчук', ingredients: [line('има ја', 'GRAM'), line('Тестен магдонос', 'PIECE'), line('Тестен црвен пипер', 'TEASPOON'), line('Тестен кромид', 'HEAD', 2)] });
+    await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Салата', ingredients: [line('тестен магдонос', 'PIECE'), line('Тестен кромид', 'HEAD'), line('Тестен лук', 'CLOVE'), line('Тестна вода', 'LITER')] });
+    const gone = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Избришан', ingredients: [line('Само во избришан', 'GRAM')] })).body;
+    await adm(srv, cookie, 'DELETE', 'recipes/' + gone.id);
+
+    const missing = (await adm(srv, cookie, 'GET', 'ingredients/missing')).body;
+    assert.deepEqual(missing.map((m) => m.name), ['Тестен кромид', 'Тестен магдонос', 'Тестен лук', 'Тестен црвен пипер', 'Тестна вода'],
+      'most used first, then by name; known names and names only in a deleted recipe are left out');
+    const by = Object.fromEntries(missing.map((m) => [m.name, m]));
+    assert.equal(by['Тестен кромид'].recipeCount, 2);
+    assert.equal(by['Тестен кромид'].suggestedUnit, 'PIECE', 'a head of onion is counted in pieces in the pantry');
+    assert.equal(by['Тестен црвен пипер'].suggestedUnit, 'GRAM', 'a spoonful is not a pantry unit');
+    assert.equal(by['Тестен лук'].suggestedUnit, 'PIECE');
+    assert.equal(by['Тестна вода'].suggestedUnit, 'LITER');
+    assert.deepEqual(by['Тестен кромид'].examples.sort(), ['Салата', 'Супа од зеленчук']);
+
+    const added = await adm(srv, cookie, 'POST', 'ingredients/bulk-add', {
+      category: 'ZELENCUK', items: [{ name: 'тестен кромид', defaultUnit: 'PIECE' }, { name: 'Тестен магдонос', defaultUnit: 'PIECE' }, { name: 'Има ја', defaultUnit: 'GRAM' }, { name: '', defaultUnit: 'GRAM' }, { name: 'Лош', defaultUnit: 'NE_POSTOI' }],
+    });
+    assert.deepEqual(added.body, { added: 2, skipped: 3 }, 'the existing name, the empty name and the bad unit are skipped');
+    assert.equal((await findIngredient(srv, cookie, 'Тестен кромид')).category, 'ZELENCUK');
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'ingredients/missing')).body.map((m) => m.name), ['Тестен лук', 'Тестен црвен пипер', 'Тестна вода']);
+
+    for (const bad of [{ items: [], category: 'ZELENCUK' }, { items: 'x', category: 'ZELENCUK' }, { items: [{ name: 'А', defaultUnit: 'GRAM' }], category: 'NE_POSTOI' }, { items: Array.from({ length: 501 }, () => ({ name: 'А', defaultUnit: 'GRAM' })), category: 'ZELENCUK' }]) {
+      assert.equal((await adm(srv, cookie, 'POST', 'ingredients/bulk-add', bad)).status, 400);
+    }
+    assert.equal((await call(srv, 'GET', '/admin/api/ingredients/missing')).status, 401);
+  } finally { await srv.stop(); }
+});
+
+test('recipes in the admin list carry a checked mark and the problems found; marking a recipe checked is admin-only and invisible to phones', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const r = await newRecipe(srv, cookie, 'За проверка');
+    const bare = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Без ништо', category: null, prepTimeMinutes: 0, cookTimeMinutes: 0, instructionSteps: [] })).body;
+    const list = (await adm(srv, cookie, 'GET', 'recipes')).body;
+    const mine = list.find((x) => x.id === r.id);
+    assert.equal(mine.reviewed, false);
+    assert.deepEqual(mine.problems.map((p) => p.code).sort(), ['NO_PICTURE', 'UNKNOWN_INGREDIENT'], 'the test recipe uses "Паста", which is not in the ingredient list');
+    assert.deepEqual(list.find((x) => x.id === bare.id).problems.map((p) => p.code).sort(), ['NO_CATEGORY', 'NO_PICTURE', 'NO_STEPS', 'NO_TIME', 'UNKNOWN_INGREDIENT']);
+
+    await addIngredient(srv, cookie, 'Паста', 'ZITARICI_I_TESTENINI');
+    await putImage(srv, cookie, r.id, JPEG);
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).problems, [], 'adding the ingredient and a picture clears them');
+
+    const t0 = (await catalogOf(srv)).serverTime;
+    const stampBefore = (await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).updatedAt;
+    await new Promise((x) => setTimeout(x, 5));
+    assert.deepEqual((await adm(srv, cookie, 'PUT', `recipes/${r.id}/reviewed`, { reviewed: true })).body, { id: r.id, reviewed: true });
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).updatedAt, stampBefore, 'the recipe itself is unchanged: its change stamp stays');
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).reviewed, true);
+    assert.equal((await catalogOf(srv, t0)).recipes.length, 0, 'a checked mark gives phones nothing to fetch');
+    const phone = (await catalogOf(srv)).recipes.find((x) => x.id === r.id);
+    assert.ok(!('reviewed' in phone) && !('problems' in phone), 'and the public catalog does not carry it');
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/reviewed`, { reviewed: false })).body.reviewed, false);
+
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/reviewed`, { reviewed: 'yes' })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/reviewed`, {})).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'recipes/99999/reviewed', { reviewed: true })).status, 404);
+    assert.equal((await adm(srv, cookie, 'GET', `recipes/${r.id}/reviewed`)).status, 404, 'only PUT');
+    const noLogin = await fetch(`${srv.base}/admin/api/recipes/${r.id}/reviewed`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"reviewed":true}' });
+    assert.equal(noLogin.status, 401);
+    await adm(srv, cookie, 'DELETE', 'recipes/' + bare.id);
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${bare.id}/reviewed`, { reviewed: true })).status, 404, 'a deleted recipe cannot be marked');
+  } finally { await srv.stop(); }
+});
+
+test('a database from before categories and the checked mark is upgraded when the server starts, with its ingredients kept', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rucek-upgrade2-'));
+  const dbFile = path.join(dir, 'old.db');
+  const { DatabaseSync } = require('node:sqlite');
+  const old = new DatabaseSync(dbFile);
+  old.exec(`
+    CREATE TABLE ingredients (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, category TEXT NOT NULL, default_unit TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+    CREATE TABLE recipes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT, servings INTEGER NOT NULL DEFAULT 3, prep_minutes INTEGER NOT NULL DEFAULT 0, cook_minutes INTEGER NOT NULL DEFAULT 0, category TEXT, tags TEXT NOT NULL DEFAULT '[]', steps TEXT NOT NULL DEFAULT '[]', notes TEXT, deleted INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+    INSERT INTO ingredients (name, name_key, category, default_unit, updated_at) VALUES ('Старо', 'старо', 'ZACINI', 'GRAM', 1);
+    INSERT INTO recipes (name, category, updated_at) VALUES ('Стар рецепт', 'PASTA', 1);
+  `);
+  old.close();
+  const srv = await startServer({ DB_PATH: dbFile });
+  try {
+    const cookie = await adminCookie(srv);
+    assert.equal((await adm(srv, cookie, 'GET', 'ingredient-categories')).body.length, 13);
+    assert.equal((await findIngredient(srv, cookie, 'Старо')).category, 'ZACINI');
+    const rec = (await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.name === 'Стар рецепт');
+    assert.equal(rec.reviewed, false);
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${rec.id}/reviewed`, { reviewed: true })).status, 200);
   } finally { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

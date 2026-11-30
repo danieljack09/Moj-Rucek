@@ -6,6 +6,8 @@ const { DatabaseSync } = require('node:sqlite');
 const { HttpError } = require('./lib/http-error');
 const { lockedView } = require('./limits');
 const { detectImage } = require('./lib/image-type');
+const { recipeProblems } = require('./lib/review');
+const { INGREDIENT_CATEGORIES, UNITS } = require('./constants');
 const crypto = require('node:crypto');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'catalog.db');
@@ -73,6 +75,28 @@ CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe ON recipe_ingredients(r
   if (!columns.includes('focus_y')) db.exec('ALTER TABLE recipe_images ADD COLUMN focus_y REAL NOT NULL DEFAULT 0.5');
 }
 
+// "Checked" mark for the admin's review of the recipe collection. Admin-only: it never goes to the app and never touches updated_at.
+{
+  const columns = db.prepare('PRAGMA table_info(recipes)').all().map((c) => c.name);
+  if (!columns.includes('reviewed')) db.exec('ALTER TABLE recipes ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0');
+}
+
+// Ingredient categories: the app's built-in ones (fixed, they have icons in the app) plus the admin's own. An ingredient in an own category is
+// shown in the app under that category's "app group" (one of the built-in ones), so no app update is needed.
+db.exec(`
+CREATE TABLE IF NOT EXISTS ingredient_categories (
+  key        TEXT PRIMARY KEY,
+  label      TEXT NOT NULL,
+  app_group  TEXT NOT NULL,
+  builtin    INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+`);
+{
+  const ins = db.prepare('INSERT OR IGNORE INTO ingredient_categories (key, label, app_group, builtin, sort_order) VALUES (?,?,?,1,?)');
+  Object.entries(INGREDIENT_CATEGORIES).forEach(([key, label], i) => ins.run(key, label, key, i));
+}
+
 // Strictly increasing timestamps, so "updated since X" never misses a change
 // made in the same millisecond as a previous one.
 let lastTs = 0;
@@ -95,10 +119,17 @@ function transaction(fn) {
 
 // ---------- ingredients ----------
 
+let appGroupCache = null;
+/** The app-facing category of a stored category key: its app group, or "other" for a key that no longer exists. */
+function appGroupOf(key) {
+  if (!appGroupCache) appGroupCache = new Map(db.prepare('SELECT key, app_group FROM ingredient_categories').all().map((r) => [r.key, r.app_group]));
+  return appGroupCache.get(key) ?? 'DRUGO';
+}
+
 const ingredientOut = (r) => ({
   id: r.id,
   name: r.name,
-  category: r.category,
+  category: appGroupOf(r.category),
   defaultUnit: r.default_unit,
   deleted: !!r.deleted,
   updatedAt: r.updated_at,
@@ -150,6 +181,161 @@ function saveIngredient(id, { name, category, defaultUnit }) {
     if (res.changes === 0) throw new HttpError(404, 'Не е пронајдено.');
     return ingredientOut(db.prepare('SELECT * FROM ingredients WHERE id=?').get(id));
   });
+}
+
+// ---------- ingredient categories (admin) ----------
+
+const isIngredientCategory = (key) => typeof key === 'string' && !!db.prepare('SELECT 1 FROM ingredient_categories WHERE key = ?').get(key);
+
+function categoryOut(r, count) {
+  return { key: r.key, label: r.label, appGroup: r.app_group, builtin: !!r.builtin, count };
+}
+
+function listIngredientCategories() {
+  const counts = new Map(db.prepare('SELECT category, COUNT(*) AS n FROM ingredients WHERE deleted = 0 GROUP BY category').all().map((r) => [r.category, r.n]));
+  return db.prepare('SELECT * FROM ingredient_categories ORDER BY builtin DESC, sort_order, key').all().map((r) => categoryOut(r, counts.get(r.key) ?? 0));
+}
+
+function categoryLabelOf(raw) {
+  const label = capitalize(String(raw ?? ''));
+  if (!label) throw new HttpError(400, 'Името на категоријата е задолжително.');
+  if (label.length > 40) throw new HttpError(400, 'Името на категоријата е предолго.');
+  return label;
+}
+
+function requireBuiltinGroup(key) {
+  const row = typeof key === 'string' ? db.prepare('SELECT builtin FROM ingredient_categories WHERE key = ?').get(key) : null;
+  if (!row || !row.builtin) throw new HttpError(400, 'Групата во апликацијата мора да биде една од вградените категории.');
+}
+
+function labelTaken(label, exceptKey) {
+  return db.prepare('SELECT key, label FROM ingredient_categories').all().some((c) => c.key !== exceptKey && keyOf(c.label) === keyOf(label));
+}
+
+function addIngredientCategory({ label, appGroup }) {
+  label = categoryLabelOf(label);
+  return transaction(() => {
+    requireBuiltinGroup(appGroup);
+    if (labelTaken(label, null)) throw new HttpError(409, 'Категорија со тоа име веќе постои.');
+    const order = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM ingredient_categories').get().m + 1;
+    const key = 'C' + order;
+    db.prepare('INSERT INTO ingredient_categories (key, label, app_group, builtin, sort_order) VALUES (?,?,?,0,?)').run(key, label, appGroup, order);
+    appGroupCache = null;
+    return categoryOut(db.prepare('SELECT * FROM ingredient_categories WHERE key = ?').get(key), 0);
+  });
+}
+
+function updateIngredientCategory(key, { label, appGroup }) {
+  label = categoryLabelOf(label);
+  return transaction(() => {
+    const row = db.prepare('SELECT * FROM ingredient_categories WHERE key = ?').get(key);
+    if (!row) throw new HttpError(404, 'Не е пронајдено.');
+    if (row.builtin) throw new HttpError(400, 'Вградените категории не можат да се менуваат.');
+    requireBuiltinGroup(appGroup);
+    if (labelTaken(label, key)) throw new HttpError(409, 'Категорија со тоа име веќе постои.');
+    db.prepare('UPDATE ingredient_categories SET label = ?, app_group = ? WHERE key = ?').run(label, appGroup, key);
+    // The app shows these ingredients under another group now: let phones fetch them again.
+    if (row.app_group !== appGroup) db.prepare('UPDATE ingredients SET updated_at = ? WHERE category = ? AND deleted = 0').run(now(), key);
+    appGroupCache = null;
+    const count = db.prepare('SELECT COUNT(*) AS n FROM ingredients WHERE category = ? AND deleted = 0').get(key).n;
+    return categoryOut(db.prepare('SELECT * FROM ingredient_categories WHERE key = ?').get(key), count);
+  });
+}
+
+/** Deletes an own category. Its ingredients must go somewhere: [moveTo] is required while any ingredient still uses it. */
+function deleteIngredientCategory(key, moveTo) {
+  return transaction(() => {
+    const row = db.prepare('SELECT * FROM ingredient_categories WHERE key = ?').get(key);
+    if (!row) throw new HttpError(404, 'Не е пронајдено.');
+    if (row.builtin) throw new HttpError(400, 'Вградените категории не можат да се бришат.');
+    const live = db.prepare('SELECT COUNT(*) AS n FROM ingredients WHERE category = ? AND deleted = 0').get(key).n;
+    const any = db.prepare('SELECT COUNT(*) AS n FROM ingredients WHERE category = ?').get(key).n;
+    if (any > 0) {
+      if (live > 0 && !moveTo) throw new HttpError(409, `Во категоријата има ${live} намирници. Избери каде да се преместат.`, { count: live });
+      const target = moveTo || 'DRUGO';
+      if (target === key || !isIngredientCategory(target)) throw new HttpError(400, 'Невалидна категорија за преместување.');
+      db.prepare('UPDATE ingredients SET category = ?, updated_at = ? WHERE category = ?').run(target, now(), key);
+    }
+    db.prepare('DELETE FROM ingredient_categories WHERE key = ?').run(key);
+    appGroupCache = null;
+    return { ok: true, moved: live };
+  });
+}
+
+/** Moves many ingredients to one category in one go; only rows that really change are touched (and re-synced). */
+function moveIngredients(ids, category) {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((i) => Number.isInteger(i))) throw new HttpError(400, 'Невалиден избор.');
+  if (!isIngredientCategory(category)) throw new HttpError(400, 'Невалидна категорија.');
+  return transaction(() => {
+    const upd = db.prepare('UPDATE ingredients SET category = ?, updated_at = ? WHERE id = ? AND deleted = 0 AND category != ?');
+    let moved = 0;
+    for (const id of ids) moved += Number(upd.run(category, now(), id, category).changes);
+    return { moved };
+  });
+}
+
+/** Everything about how the recipes use ingredient names: key -> { names, units, recipes: Map(id -> name) }. Live recipes only. */
+function recipeLineUsage() {
+  const rows = db.prepare(
+    'SELECT ri.name AS name, ri.unit AS unit, r.id AS rid, r.name AS rname FROM recipe_ingredients ri JOIN recipes r ON r.id = ri.recipe_id WHERE r.deleted = 0'
+  ).all();
+  const usage = new Map();
+  for (const l of rows) {
+    const k = keyOf(l.name);
+    if (!usage.has(k)) usage.set(k, { names: new Map(), units: new Map(), recipes: new Map() });
+    const u = usage.get(k);
+    u.names.set(l.name.trim(), (u.names.get(l.name.trim()) ?? 0) + 1);
+    u.units.set(l.unit, (u.units.get(l.unit) ?? 0) + 1);
+    u.recipes.set(l.rid, l.rname);
+  }
+  return usage;
+}
+const mostCommon = (counts) => [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+
+/** The ingredient list as the admin sees it: the real category, the group shown in the app, how many recipes use it, and "no category". */
+function listIngredientsAdmin() {
+  const usage = recipeLineUsage();
+  return db.prepare('SELECT * FROM ingredients WHERE deleted = 0').all().map((r) => ({
+    ...ingredientOut(r),
+    category: r.category,
+    appCategory: appGroupOf(r.category),
+    recipeCount: usage.get(keyOf(r.name))?.recipes.size ?? 0,
+    noCategory: r.category === 'DRUGO',
+  })).sort(byName);
+}
+
+/** The unit an ingredient is most naturally counted in, from how recipes use it: spoons and heads/cloves are not a pantry unit. */
+const pantryUnitFor = (unit) => (unit === 'TABLESPOON' || unit === 'TEASPOON' ? 'GRAM' : unit === 'HEAD' || unit === 'CLOVE' ? 'PIECE' : unit);
+
+/** Names the recipes use that are not in the ingredient list (so they have no category), most used first. */
+function missingIngredients() {
+  const known = new Set(db.prepare('SELECT name_key FROM ingredients WHERE deleted = 0').all().map((r) => r.name_key));
+  const out = [];
+  for (const [key, u] of recipeLineUsage()) {
+    if (known.has(key)) continue;
+    const name = mostCommon(u.names);
+    out.push({
+      name: capitalize(name), key, recipeCount: u.recipes.size,
+      suggestedUnit: UNITS[pantryUnitFor(mostCommon(u.units))] ? pantryUnitFor(mostCommon(u.units)) : 'PIECE',
+      examples: [...u.recipes.values()].slice(0, 3),
+    });
+  }
+  return out.sort((a, b) => b.recipeCount - a.recipeCount || a.name.localeCompare(b.name, 'mk'));
+}
+
+/** Adds many names to the ingredient list at once under one category; names already there are skipped. */
+function addMissingIngredients(items, category) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > 500) throw new HttpError(400, 'Невалиден избор.');
+  if (!isIngredientCategory(category)) throw new HttpError(400, 'Невалидна категорија.');
+  let added = 0;
+  let skipped = 0;
+  for (const it of items) {
+    const name = typeof it?.name === 'string' ? it.name.trim() : '';
+    if (!name || name.length > 100 || !(it.defaultUnit in UNITS)) { skipped++; continue; }
+    try { saveIngredient(null, { name, category, defaultUnit: it.defaultUnit }); added++; }
+    catch (e) { if (e instanceof HttpError && e.status === 409) skipped++; else throw e; }
+  }
+  return { added, skipped };
 }
 
 function deleteIngredient(id) {
@@ -324,6 +510,22 @@ function listRecipes() {
     .sort(byName);
 }
 
+/** The recipe list as the admin sees it: each recipe with its "checked" mark and the problems found in it. */
+function listRecipesAdmin() {
+  const keys = new Set(db.prepare('SELECT name_key FROM ingredients WHERE deleted = 0').all().map((r) => r.name_key));
+  return db.prepare('SELECT * FROM recipes WHERE deleted = 0').all().map((r) => {
+    const out = recipeOut(r);
+    return { ...out, reviewed: !!r.reviewed, problems: recipeProblems(out, keys) };
+  }).sort(byName);
+}
+
+/** Marks a recipe checked (or not). Deliberately leaves updated_at alone: it is the admin's own note, phones need not fetch anything. */
+function setRecipeReviewed(id, reviewed) {
+  const res = db.prepare('UPDATE recipes SET reviewed = ? WHERE id = ? AND deleted = 0').run(reviewed ? 1 : 0, id);
+  if (res.changes === 0) throw new HttpError(404, 'Не е пронајдено.');
+  return { id, reviewed: !!reviewed };
+}
+
 function getRecipe(id) {
   const r = db.prepare('SELECT * FROM recipes WHERE id = ? AND deleted = 0').get(id);
   if (!r) throw new HttpError(404, 'Не е пронајдено.');
@@ -410,7 +612,9 @@ module.exports = {
   db,
   HttpError,
   listIngredients, saveIngredient, deleteIngredient,
-  listRecipes, getRecipe, saveRecipe, deleteRecipe,
+  isIngredientCategory, listIngredientCategories, addIngredientCategory, updateIngredientCategory, deleteIngredientCategory,
+  moveIngredients, listIngredientsAdmin, missingIngredients, addMissingIngredients,
+  listRecipes, listRecipesAdmin, setRecipeReviewed, getRecipe, saveRecipe, deleteRecipe,
   catalogSince,
   getRecipesByIds, allRecipesFull,
   setRecipeImage, setRecipeImageFocus, removeRecipeImage, getRecipeImage, MAX_IMAGE_BYTES,

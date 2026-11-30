@@ -13,7 +13,7 @@ const { createUserStore } = require('./users');
 const { createLimits } = require('./limits');
 const { createSync, createSyncApi } = require('./sync');
 const { createIdentity, clientAddress } = require('./identity');
-const { INGREDIENT_CATEGORIES, RECIPE_CATEGORIES, UNITS } = require('./constants');
+const { RECIPE_CATEGORIES, UNITS } = require('./constants');
 
 const PORT = Number(process.env.PORT || 3100);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -200,7 +200,7 @@ const int = (v, min, max, label) => {
 function validateIngredient(b) {
   const name = str(b.name, 100);
   if (!name) throw bad('Името е задолжително.');
-  if (!(b.category in INGREDIENT_CATEGORIES)) throw bad('Невалидна категорија.');
+  if (!store.isIngredientCategory(b.category)) throw bad('Невалидна категорија.');
   if (!(b.defaultUnit in UNITS)) throw bad('Невалидна единица.');
   return { name, category: b.category, defaultUnit: b.defaultUnit };
 }
@@ -349,15 +349,53 @@ async function handle(req, res) {
       return send(res, 200, { ok: true });
     }
 
+    // Ingredient categories are addressed by their key (not a number): GET/POST /ingredient-categories, PUT/DELETE /ingredient-categories/:key
+    if (resource === 'ingredient-categories' && parts.length <= 2) {
+      const key = idRaw === undefined ? null : decodeURIComponent(idRaw);
+      if (key === null && m === 'GET') return send(res, 200, store.listIngredientCategories());
+      if (key === null && m === 'POST') {
+        const body = await readJson(req);
+        return send(res, 201, store.addIngredientCategory({ label: body.label, appGroup: body.appGroup }));
+      }
+      if (key !== null && m === 'PUT') {
+        const body = await readJson(req);
+        return send(res, 200, store.updateIngredientCategory(key, { label: body.label, appGroup: body.appGroup }));
+      }
+      if (key !== null && m === 'DELETE') {
+        const moveTo = new URL(req.url, 'http://localhost').searchParams.get('moveTo') || null;
+        return send(res, 200, store.deleteIngredientCategory(key, moveTo));
+      }
+      throw new HttpError(404, 'Не е пронајдено.');
+    }
+    // Ingredient lists that are not about one id: what the recipes use but the list lacks, and changing many at once.
+    if (resource === 'ingredients' && parts.length === 2 && ['missing', 'bulk-add', 'bulk-category'].includes(idRaw)) {
+      if (idRaw === 'missing' && m === 'GET') return send(res, 200, store.missingIngredients());
+      if (idRaw === 'bulk-add' && m === 'POST') {
+        const body = await readJson(req);
+        return send(res, 200, store.addMissingIngredients(body.items, body.category));
+      }
+      if (idRaw === 'bulk-category' && m === 'PUT') {
+        const body = await readJson(req);
+        return send(res, 200, store.moveIngredients(body.ids, body.category));
+      }
+      throw new HttpError(404, 'Не е пронајдено.');
+    }
+
     const id = idRaw === undefined ? null : Number(idRaw);
     if (idRaw !== undefined && !Number.isInteger(id)) throw new HttpError(404, 'Не е пронајдено.');
 
     if (resource === 'meta' && m === 'GET') {
-      return send(res, 200, { ingredientCategories: INGREDIENT_CATEGORIES, recipeCategories: RECIPE_CATEGORIES, units: UNITS });
+      const categories = store.listIngredientCategories();
+      return send(res, 200, {
+        ingredientCategories: Object.fromEntries(categories.map((c) => [c.key, c.label])),
+        ingredientCategoryList: categories,
+        recipeCategories: RECIPE_CATEGORIES,
+        units: UNITS,
+      });
     }
 
     if (resource === 'ingredients') {
-      if (id === null && m === 'GET') return send(res, 200, store.listIngredients());
+      if (id === null && m === 'GET') return send(res, 200, store.listIngredientsAdmin());
       if (id === null && m === 'POST') return send(res, 201, store.saveIngredient(null, validateIngredient(await readJson(req))));
       if (id !== null && m === 'PUT') return send(res, 200, store.saveIngredient(id, validateIngredient(await readJson(req))));
       if (id !== null && m === 'DELETE') { store.deleteIngredient(id); return send(res, 200, { ok: true }); }
@@ -378,11 +416,17 @@ async function handle(req, res) {
       if (m === 'DELETE') return send(res, 200, store.removeRecipeImage(id));
     }
 
+    if (resource === 'recipes' && id !== null && parts[2] === 'reviewed' && parts.length === 3 && m === 'PUT') {
+      const body = await readJson(req);
+      if (typeof body.reviewed !== 'boolean') throw new HttpError(400, 'Невалидна вредност.');
+      return send(res, 200, store.setRecipeReviewed(id, body.reviewed));
+    }
+
     // Any other longer path under a recipe (for example /recipes/5/something) is not a recipe request.
     if (resource === 'recipes' && parts.length > 2) throw new HttpError(404, 'Не е пронајдено.');
 
     if (resource === 'recipes') {
-      if (id === null && m === 'GET') return send(res, 200, store.listRecipes());
+      if (id === null && m === 'GET') return send(res, 200, store.listRecipesAdmin());
       if (id === null && m === 'POST') return send(res, 201, store.saveRecipe(null, validateRecipe(await readJson(req))));
       if (id !== null && m === 'GET') return send(res, 200, store.getRecipe(id));
       if (id !== null && m === 'PUT') return send(res, 200, store.saveRecipe(id, validateRecipe(await readJson(req))));
