@@ -5,6 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.mojrucek.app.data.entity.IngredientCategory
 import com.mojrucek.app.data.entity.ShoppingListItem
 import com.mojrucek.app.domain.unit.MeasurementUnit
+import com.mojrucek.app.domain.usecase.IngredientSuggestion
+import com.mojrucek.app.domain.usecase.IngredientSuggestions
+import com.mojrucek.app.repository.CatalogSyncRepository
+import com.mojrucek.app.repository.IngredientRepository
 import com.mojrucek.app.repository.RecipeRepository
 import com.mojrucek.app.repository.ShoppingListRepository
 import com.mojrucek.app.repository.ShoppingUndo
@@ -36,8 +40,23 @@ data class ShoppingEvent(val message: String, val undo: ShoppingUndo)
 
 class ShoppingViewModel(
     private val repository: ShoppingListRepository,
-    recipeRepository: RecipeRepository
+    recipeRepository: RecipeRepository,
+    ingredientRepository: IngredientRepository,
+    catalogRepository: CatalogSyncRepository
 ) : ViewModel() {
+
+    /** Names from the user's pantry and recipes, offered next to the catalog while typing a new item. */
+    val knownNames: StateFlow<List<String>> =
+        combine(ingredientRepository.observeAll(), recipeRepository.observeAllWithIngredients()) { inventory, recipes ->
+            (inventory.map { it.name } + recipes.flatMap { r -> r.ingredients.map { it.name } }).distinct()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The ingredient catalog (server list, or the built-in one until the first sync): gives each name its category and unit. */
+    val suggestionSource: StateFlow<List<IngredientSuggestion>> =
+        catalogRepository.observeIngredients().map { list ->
+            if (list.isEmpty()) IngredientSuggestions.catalog
+            else list.map { IngredientSuggestion(it.name, it.category, it.defaultUnit) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IngredientSuggestions.catalog)
 
     private val recipeNames: Flow<Map<Long, String>> =
         recipeRepository.observeAllWithIngredients().map { recipes ->

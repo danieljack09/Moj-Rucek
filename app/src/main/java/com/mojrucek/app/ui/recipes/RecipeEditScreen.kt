@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +54,8 @@ fun RecipeEditScreen(
     onSaved: (Long) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    val knownNames by viewModel.knownNames.collectAsState()
+    val suggestionSource by viewModel.suggestionSource.collectAsState()
 
     LaunchedEffect(state.savedRecipeId) {
         state.savedRecipeId?.let { onSaved(it) }
@@ -150,6 +153,8 @@ fun RecipeEditScreen(
                 items(state.ingredients, key = { it.id }) { line ->
                     IngredientLineEditor(
                         line = line,
+                        knownNames = knownNames,
+                        suggestionSource = suggestionSource,
                         onChange = { updated -> viewModel.updateIngredientLine(line.id) { updated } },
                         onRemove = { viewModel.removeIngredientLine(line.id) }
                     )
@@ -233,11 +238,18 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun IngredientLineEditor(
     line: IngredientLineInput,
+    knownNames: List<String>,
+    suggestionSource: List<com.mojrucek.app.domain.usecase.IngredientSuggestion>,
     onChange: (IngredientLineInput) -> Unit,
     onRemove: () -> Unit
 ) {
     val fieldColor = MaterialTheme.colorScheme.background
     val quantityError = line.quantityText.isNotBlank() && line.quantityText.toDoubleOrNull() == null
+    // Hidden right after a pick so the list does not reappear for the chosen name. An existing line starts without suggestions.
+    var suggestionsEnabled by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(line.name.isBlank()) }
+    val suggestions = androidx.compose.runtime.remember(line.name, knownNames, suggestionSource, suggestionsEnabled) {
+        if (suggestionsEnabled) com.mojrucek.app.domain.usecase.IngredientSuggestions.suggest(line.name, knownNames, limit = 4, source = suggestionSource) else emptyList()
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -249,7 +261,7 @@ private fun IngredientLineEditor(
         Row(verticalAlignment = Alignment.CenterVertically) {
             PillTextField(
                 value = line.name,
-                onValueChange = { onChange(line.copy(name = it)) },
+                onValueChange = { suggestionsEnabled = true; onChange(line.copy(name = it)) },
                 label = "Намирница",
                 containerColor = fieldColor,
                 modifier = Modifier.weight(1f)
@@ -259,6 +271,17 @@ private fun IngredientLineEditor(
                 contentDescription = "Избриши намирница",
                 onClick = onRemove,
                 containerColor = fieldColor
+            )
+        }
+        if (suggestions.isNotEmpty()) {
+            com.mojrucek.app.ui.ingredients.SuggestionList(
+                suggestions = suggestions,
+                source = suggestionSource,
+                onPick = { s ->
+                    val known = s.category?.let { s } ?: com.mojrucek.app.domain.usecase.IngredientSuggestions.lookup(s.name, suggestionSource)
+                    onChange(line.copy(name = s.name, unit = known?.unit ?: line.unit))
+                    suggestionsEnabled = false
+                }
             )
         }
         // Full width (not stopping short of the remove button) so "Количина" fits on narrow screens.

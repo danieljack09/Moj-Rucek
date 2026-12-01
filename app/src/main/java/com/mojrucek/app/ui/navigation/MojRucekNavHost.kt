@@ -251,13 +251,17 @@ fun MojRucekNavHost(container: AppContainer) {
                     onOpenRecipe = { id -> navController.navigate(Dest.RecipeDetail.path(id)) },
                     onOpenSettings = { navController.navigate(Dest.Settings.route) },
                     requestedDay = pickDayInPlanner,
-                    onRequestHandled = { pickDayInPlanner = null }
+                    onRequestHandled = { pickDayInPlanner = null },
+                    barScroll = barScroll
                 )
             }
 
             composable(Dest.Shopping.route) {
                 val vm: ShoppingViewModel = viewModel(factory = GenericViewModelFactory {
-                    ShoppingViewModel(container.shoppingListRepository, container.recipeRepository)
+                    ShoppingViewModel(
+                        container.shoppingListRepository, container.recipeRepository,
+                        container.ingredientRepository, container.catalogSyncRepository
+                    )
                 })
                 ShoppingScreen(vm)
             }
@@ -307,7 +311,7 @@ fun MojRucekNavHost(container: AppContainer) {
 
             composable(Dest.RecipeNew.route) {
                 val vm: RecipeEditViewModel = viewModel(factory = GenericViewModelFactory {
-                    RecipeEditViewModel(null, container.recipeRepository)
+                    RecipeEditViewModel(null, container.recipeRepository, container.ingredientRepository, container.catalogSyncRepository)
                 })
                 RecipeEditScreen(
                     viewModel = vm,
@@ -326,7 +330,7 @@ fun MojRucekNavHost(container: AppContainer) {
             ) { entry ->
                 val recipeId = entry.arguments?.getLong("recipeId") ?: 0L
                 val vm: RecipeEditViewModel = viewModel(factory = GenericViewModelFactory {
-                    RecipeEditViewModel(recipeId, container.recipeRepository)
+                    RecipeEditViewModel(recipeId, container.recipeRepository, container.ingredientRepository, container.catalogSyncRepository)
                 })
                 RecipeEditScreen(
                     viewModel = vm,

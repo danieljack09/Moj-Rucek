@@ -685,7 +685,7 @@ private const val MILLIS_PER_DAY = 86_400_000L
  * field; each is a PillListRow with the category's line icon. Picking one fills the form.
  */
 @Composable
-private fun SuggestionList(
+internal fun SuggestionList(
     suggestions: List<IngredientSuggestion>,
     source: List<IngredientSuggestion>,
     onPick: (IngredientSuggestion) -> Unit

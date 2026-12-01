@@ -91,6 +91,8 @@ import com.mojrucek.app.domain.text.MkPlural
 fun ShoppingScreen(viewModel: ShoppingViewModel) {
     val state by viewModel.uiState.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    val knownNames by viewModel.knownNames.collectAsState()
+    val suggestionSource by viewModel.suggestionSource.collectAsState()
     var partialPurchase by remember { mutableStateOf<Pair<ShoppingListItem, Boolean>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -178,6 +180,8 @@ fun ShoppingScreen(viewModel: ShoppingViewModel) {
 
     if (showAddDialog) {
         AddShoppingItemDialog(
+            knownNames = knownNames,
+            suggestionSource = suggestionSource,
             onDismiss = { showAddDialog = false },
             onSubmit = { name, qty, unit, category ->
                 viewModel.addManualItem(name, qty, unit, category)
@@ -546,6 +550,8 @@ private fun PartialPurchaseDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddShoppingItemDialog(
+    knownNames: List<String>,
+    suggestionSource: List<com.mojrucek.app.domain.usecase.IngredientSuggestion>,
     onDismiss: () -> Unit,
     onSubmit: (String, Double, MeasurementUnit, IngredientCategory) -> Unit
 ) {
@@ -553,6 +559,13 @@ private fun AddShoppingItemDialog(
     var quantityText by remember { mutableStateOf("1") }
     var unit by remember { mutableStateOf(MeasurementUnit.PIECE) }
     var category by remember { mutableStateOf(IngredientCategory.DRUGO) }
+    // Hidden right after a pick so the list does not reappear for the chosen name.
+    var suggestionsEnabled by remember { mutableStateOf(true) }
+    val suggestions = remember(name, knownNames, suggestionSource, suggestionsEnabled) {
+        if (suggestionsEnabled) com.mojrucek.app.domain.usecase.IngredientSuggestions.suggest(name, knownNames, limit = 5, source = suggestionSource) else emptyList()
+    }
+    // A typed name the catalog does not know: it still goes on the list, under the category chosen below.
+    val isOwnItem = name.isNotBlank() && com.mojrucek.app.domain.usecase.IngredientSuggestions.lookup(name, suggestionSource) == null
 
     val quantity = quantityText.toDoubleOrNull()
     val isValid = name.isNotBlank() && quantity != null && quantity > 0.0
@@ -568,7 +581,29 @@ private fun AddShoppingItemDialog(
         onPrimaryAction = { onSubmit(name.trim(), quantity ?: 1.0, unit, category) }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PillTextField(value = name, onValueChange = { name = it }, label = "Ставка")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PillTextField(value = name, onValueChange = { name = it; suggestionsEnabled = true }, label = "Ставка")
+                if (suggestions.isNotEmpty()) {
+                    com.mojrucek.app.ui.ingredients.SuggestionList(
+                        suggestions = suggestions,
+                        source = suggestionSource,
+                        onPick = { s ->
+                            name = s.name
+                            val known = s.category?.let { s } ?: com.mojrucek.app.domain.usecase.IngredientSuggestions.lookup(s.name, suggestionSource)
+                            known?.category?.let { category = it }
+                            known?.unit?.let { unit = it }
+                            suggestionsEnabled = false
+                        }
+                    )
+                } else if (isOwnItem) {
+                    Text(
+                        "Ја нема во листата на намирници. Ќе се додаде како своја ставка; избери категорија подолу.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PillTextField(
                     value = quantityText,

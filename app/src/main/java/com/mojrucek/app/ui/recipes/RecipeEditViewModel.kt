@@ -6,7 +6,15 @@ import com.mojrucek.app.data.entity.Recipe
 import com.mojrucek.app.data.entity.RecipeCategory
 import com.mojrucek.app.data.entity.RecipeIngredient
 import com.mojrucek.app.domain.unit.MeasurementUnit
+import com.mojrucek.app.domain.usecase.IngredientSuggestion
+import com.mojrucek.app.domain.usecase.IngredientSuggestions
+import com.mojrucek.app.repository.CatalogSyncRepository
+import com.mojrucek.app.repository.IngredientRepository
 import com.mojrucek.app.repository.RecipeRepository
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,8 +51,23 @@ data class RecipeEditUiState(
 
 class RecipeEditViewModel(
     private val recipeId: Long?,
-    private val recipeRepository: RecipeRepository
+    private val recipeRepository: RecipeRepository,
+    ingredientRepository: IngredientRepository,
+    catalogRepository: CatalogSyncRepository
 ) : ViewModel() {
+
+    /** Names from the pantry and from recipes, offered next to the catalog while typing an ingredient. */
+    val knownNames: StateFlow<List<String>> =
+        combine(ingredientRepository.observeAll(), recipeRepository.observeAllWithIngredients()) { inventory, recipes ->
+            (inventory.map { it.name } + recipes.flatMap { r -> r.ingredients.map { it.name } }).distinct()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The ingredient catalog (server list, or the built-in one until the first sync): gives each name its unit. */
+    val suggestionSource: StateFlow<List<IngredientSuggestion>> =
+        catalogRepository.observeIngredients().map { list ->
+            if (list.isEmpty()) IngredientSuggestions.catalog
+            else list.map { IngredientSuggestion(it.name, it.category, it.defaultUnit) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IngredientSuggestions.catalog)
 
     private val _uiState = MutableStateFlow(RecipeEditUiState(isLoading = recipeId != null, isNew = recipeId == null))
     val uiState: StateFlow<RecipeEditUiState> = _uiState.asStateFlow()

@@ -84,7 +84,9 @@ fun PlannerScreen(
     onOpenSettings: () -> Unit = {},
     /** A day (1 = Monday ... 7 = Sunday) of the CURRENT week whose meal choice should open at once; null = just show the planner. */
     requestedDay: Int? = null,
-    onRequestHandled: () -> Unit = {}
+    onRequestHandled: () -> Unit = {},
+    /** The bottom bar's slide state: the pinned footer follows the bar down so no gap is left under it. */
+    barScroll: com.mojrucek.app.ui.components.BottomBarScrollState? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     var dayBeingEdited by remember { mutableStateOf<Int?>(null) }
@@ -155,7 +157,11 @@ fun PlannerScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = Spacing.screenHorizontal, top = 8.dp, end = Spacing.screenHorizontal, bottom = tabListBottomPadding(padding)),
+                    .padding(start = Spacing.screenHorizontal, top = 8.dp, end = Spacing.screenHorizontal, bottom = androidx.compose.ui.unit.lerp(
+                        tabListBottomPadding(padding),
+                        padding.calculateBottomPadding() + 8.dp,
+                        barScroll?.hiddenFraction ?: 0f
+                    )),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 state.nextListLine?.let {

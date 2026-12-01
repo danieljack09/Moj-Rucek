@@ -18,6 +18,9 @@ class BottomBarScrollState {
     /** Height of the bar in pixels (measured by the layout); 0 until known, which keeps the bar in place. */
     var maxOffset by mutableFloatStateOf(0f)
 
+    /** 0 = bar fully shown, 1 = fully hidden. Lets a screen move its own bottom-pinned content together with the bar. */
+    val hiddenFraction: Float get() = if (maxOffset > 0f) (offset / maxOffset).coerceIn(0f, 1f) else 0f
+
     /** 0 = fully visible, [maxOffset] = fully hidden. */
     var offset by mutableFloatStateOf(0f)
         private set
