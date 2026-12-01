@@ -36,7 +36,7 @@ class SettingsViewModel(
     application: Application,
     private val settingsRepository: SettingsRepository,
     private val backupRepository: BackupRepository,
-    private val catalogSyncRepository: CatalogSyncRepository
+    private val catalogRefresher: com.mojrucek.app.repository.CatalogRefresher
 ) : AndroidViewModel(application) {
 
     private val exportedJson = MutableStateFlow<String?>(null)
@@ -152,7 +152,7 @@ class SettingsViewModel(
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            syncMessage.value = when (val result = catalogSyncRepository.sync()) {
+            syncMessage.value = when (val result = catalogRefresher.refreshNow()) {
                 is SyncResult.Success -> "Синхронизирано: ${MkPlural.ingredients(result.ingredients)}, ${MkPlural.recipes(result.recipes)} ажурирани."
                 is SyncResult.Failure -> "Синхронизацијата не успеа (${result.reason}). Провери интернет врска."
             }

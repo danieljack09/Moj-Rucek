@@ -126,6 +126,29 @@ class SyncWorkInstrumentedTest {
         }
     }
 
+    @Test fun comingBackToTheApp_isTold_butNotTheFirstStart_orARotation() {
+        var back = 0
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val trigger = BackgroundTrigger { }
+            trigger.onForeground = { back++ }
+            val a = Activity(); val b = Activity()
+            trigger.onActivityStarted(a)
+            assertEquals("the first start of the app is not a coming back", 0, back)
+            trigger.onActivityStarted(b)          // a second screen opens
+            assertEquals(0, back)
+            trigger.onActivityStopped(a)
+            trigger.onActivityStopped(b)          // the user leaves the app
+            assertEquals(0, back)
+            trigger.onActivityStarted(a)          // and comes back
+            assertEquals(1, back)
+            trigger.onActivityStarted(b)
+            assertEquals("a second screen opening is not another coming back", 1, back)
+            trigger.onActivityStopped(a); trigger.onActivityStopped(b)
+            trigger.onActivityStarted(b)
+            assertEquals(2, back)
+        }
+    }
+
     // ---------- safety copies belong to an account ----------
 
     private fun safety(): Pair<FileSafetyCopy, File> {

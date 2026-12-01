@@ -41,6 +41,9 @@ class AppContainer(context: Context) {
     val recipeRepository = RecipeRepository(database.recipeDao(), database.favoriteDao(), currentOwner)
     val settingsRepository = SettingsRepository(database.appSettingsDao())
     val catalogSyncRepository = CatalogSyncRepository(context, database, com.mojrucek.app.repository.RecipeImageCacheHolder.get(context))
+
+    /** The one door to the server catalog: one refresh at a time; automatic ones are throttled (app start, coming back, the sync buttons). */
+    val catalogRefresher = com.mojrucek.app.repository.CatalogRefresher({ catalogSyncRepository.sync() })
     val shoppingListRepository = ShoppingListRepository(database.shoppingListDao(), ingredientRepository, currentOwner)
     val plannerRepository = PlannerRepository(
         database.plannerDao(),
@@ -82,6 +85,12 @@ class AppContainer(context: Context) {
     val listPermission = com.mojrucek.app.session.ListPermission(
         com.mojrucek.app.session.HttpGenerationServer(), authRepository, unlockedDetailsRepository, limitStateStore, pendingListRequests
     )
+
+    /** Sends recipes people suggest from the Recipes screen to the owner's inbox. */
+    val suggestionSender = com.mojrucek.app.session.SuggestionSender(com.mojrucek.app.session.HttpSuggestionServer(), authRepository)
+
+    /** Whether the first-start guide has been shown on this phone. */
+    val introPreference = com.mojrucek.app.ui.intro.IntroPreference(context.getSharedPreferences("ui", Context.MODE_PRIVATE))
 
     /** Light, dark or like the phone: the user's choice from Settings, kept on this phone. */
     val themePreference = com.mojrucek.app.ui.theme.ThemePreference(context.getSharedPreferences("ui", Context.MODE_PRIVATE))

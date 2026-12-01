@@ -61,7 +61,8 @@ import com.mojrucek.app.ui.theme.Spacing
 fun RecipesScreen(
     viewModel: RecipesViewModel,
     onOpenRecipe: (Long) -> Unit,
-    onAddRecipe: () -> Unit
+    onAddRecipe: () -> Unit,
+    onSuggestRecipe: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var showFilters by remember { mutableStateOf(false) }
@@ -112,6 +113,11 @@ fun RecipesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = Spacing.screenHorizontal, vertical = 8.dp)
+                )
+                com.mojrucek.app.ui.components.OutlinePillButton(
+                    "Предложи рецепт",
+                    onClick = onSuggestRecipe,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal)
                 )
             }
 

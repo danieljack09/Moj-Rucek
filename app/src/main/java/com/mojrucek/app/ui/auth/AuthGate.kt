@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -44,7 +45,12 @@ fun AuthGate(container: AppContainer) {
 
     when (authGateTarget(account.available, account.signedIn, BuildConfig.ALLOW_UNCONFIGURED_AUTH)) {
         AuthGateTarget.APP -> {
-            MojRucekNavHost(container)
+            var showIntro by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(!container.introPreference.seen()) }
+            if (showIntro) {
+                com.mojrucek.app.ui.intro.IntroGuide(onDone = { container.introPreference.markSeen(); showIntro = false })
+            } else {
+                MojRucekNavHost(container)
+            }
             // Shown only when an account signed in and the data from before accounts still needs a decision.
             LegacyDataPrompt(container)
         }

@@ -30,7 +30,11 @@ class MojRucekApplication : Application() {
         container = AppContainer(this)
         NotificationHelper.createChannel(this)
         // Sync also when the user leaves the app, and every 12 hours with internet.
-        registerActivityLifecycleCallbacks(com.mojrucek.app.sync.BackgroundTrigger { container.syncService.requestSync(manual = false) })
+        registerActivityLifecycleCallbacks(
+            com.mojrucek.app.sync.BackgroundTrigger { container.syncService.requestSync(manual = false) }
+                // Coming back to the app (after publishing a recipe in the admin, for example): pick up what changed on the server.
+                .also { it.onForeground = { container.catalogRefresher.refreshInBackground() } }
+        )
         container.syncScheduler.schedulePeriodic()
         ExpiryReminderScheduler.scheduleDailyCheck(this)
 
@@ -39,7 +43,7 @@ class MojRucekApplication : Application() {
             // Recipes come only from the server now; drop the sample recipes older
             // versions of the app built in. The user's own recipes are kept.
             container.recipeRepository.deleteLegacyBuiltIn()
-            container.catalogSyncRepository.sync()
+            container.catalogRefresher.refreshNow()
             val settings = container.settingsRepository.getOnce()
             if (settings.reminderEnabled) {
                 ReminderScheduler.scheduleReminder(this@MojRucekApplication, settings)

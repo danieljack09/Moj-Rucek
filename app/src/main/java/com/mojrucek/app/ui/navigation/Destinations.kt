@@ -25,6 +25,8 @@ sealed class Dest(val route: String) {
 
     /** Create a brand-new recipe. */
     data object RecipeNew : Dest("recipe-edit-new")
+    data object RecipeSuggest : Dest("recipe-suggest")
+    data object Guide : Dest("guide")
 
     /** Edit an existing recipe by id. */
     data object RecipeEdit : Dest("recipe-edit/{recipeId}") {

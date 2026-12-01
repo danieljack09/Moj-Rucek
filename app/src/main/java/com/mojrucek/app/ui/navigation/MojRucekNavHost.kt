@@ -1,5 +1,6 @@
 package com.mojrucek.app.ui.navigation
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -224,7 +225,8 @@ fun MojRucekNavHost(container: AppContainer) {
                 RecipesScreen(
                     viewModel = vm,
                     onOpenRecipe = { id -> navController.navigate(Dest.RecipeDetail.path(id)) },
-                    onAddRecipe = { navController.navigate(Dest.RecipeNew.route) }
+                    onAddRecipe = { navController.navigate(Dest.RecipeNew.route) },
+                    onSuggestRecipe = { navController.navigate(Dest.RecipeSuggest.route) }
                 )
             }
 
@@ -266,7 +268,7 @@ fun MojRucekNavHost(container: AppContainer) {
                         navController.context.applicationContext as android.app.Application,
                         container.settingsRepository,
                         container.backupRepository,
-                        container.catalogSyncRepository
+                        container.catalogRefresher
                     )
                 })
                 val accountVm: AccountViewModel = viewModel(factory = GenericViewModelFactory {
@@ -277,11 +279,30 @@ fun MojRucekNavHost(container: AppContainer) {
                     themeMode = container.themePreference.mode,
                     onThemeMode = container.themePreference::set,
                     accountCard = {
+                    com.mojrucek.app.ui.components.OutlinePillButton(
+                        "Како работи апликацијата",
+                        onClick = { navController.navigate(Dest.Guide.route) },
+                        modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                    )
                     AccountCard(accountVm, guestLine = guestSettingsLine(container))
                     SyncCard(container)
                     DeleteAccountSection(container)
                     }
                 )
+            }
+
+            composable(Dest.Guide.route) {
+                com.mojrucek.app.ui.intro.IntroGuide(onDone = { navController.popBackStack() })
+            }
+
+            composable(Dest.RecipeSuggest.route) {
+                val vm: com.mojrucek.app.ui.recipes.SuggestRecipeViewModel = viewModel(factory = GenericViewModelFactory {
+                    com.mojrucek.app.ui.recipes.SuggestRecipeViewModel(container.suggestionSender) {
+                        (container.catalogSyncRepository.observeIngredients().first().map { it.name } +
+                            container.ingredientRepository.getAllOnce().map { it.name }).distinct()
+                    }
+                })
+                com.mojrucek.app.ui.recipes.SuggestRecipeScreen(vm, onBack = { navController.popBackStack() })
             }
 
             composable(Dest.RecipeNew.route) {

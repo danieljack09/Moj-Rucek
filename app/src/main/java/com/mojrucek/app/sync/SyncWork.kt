@@ -84,15 +84,25 @@ class WorkManagerSyncScheduler(private val context: Context) : RetryScheduler {
     }
 }
 
-/** Calls [onBackground] when the last screen of the app goes away (the user left the app). */
+/**
+ * Calls [onBackground] when the last screen of the app goes away (the user left the app), and [onForeground] when the user comes back
+ * to it afterwards. The very first start of the app is not a "coming back", and neither is a rotation.
+ */
 class BackgroundTrigger(private val onBackground: () -> Unit) : Application.ActivityLifecycleCallbacks {
     private var started = 0
+    private var leftTheApp = false
 
-    override fun onActivityStarted(activity: Activity) { started++ }
+    /** Called when the app comes to the front again after the user had left it. */
+    var onForeground: () -> Unit = {}
+
+    override fun onActivityStarted(activity: Activity) {
+        if (started == 0 && leftTheApp) { leftTheApp = false; onForeground() }
+        started++
+    }
     override fun onActivityStopped(activity: Activity) {
         started = (started - 1).coerceAtLeast(0)
         // A rotation stops and restarts the screen: only a real "left the app" counts.
-        if (started == 0 && !activity.isChangingConfigurations) onBackground()
+        if (started == 0 && !activity.isChangingConfigurations) { leftTheApp = true; onBackground() }
     }
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
     override fun onActivityResumed(activity: Activity) {}

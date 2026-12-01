@@ -82,7 +82,11 @@ fun SyncCard(container: AppContainer) {
         Spacer(Modifier.height(12.dp))
         OutlinePillButton(
             SyncTexts.BUTTON,
-            onClick = { container.syncService.requestSync(manual = true) },
+            onClick = {
+                container.syncService.requestSync(manual = true)
+                // "Sync now" also brings in recipes and ingredients that changed on the server (it used to sync only the account's data).
+                container.catalogRefresher.refreshInBackground(manual = true)
+            },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         )
