@@ -133,6 +133,7 @@ async function adminCookie(srv) {
 const RECIPE = {
   name: 'Тест рецепт', description: 'тајниот опис', servings: 3, prepTimeMinutes: 5, cookTimeMinutes: 20, category: 'PASTA',
   tags: ['брзо'], instructionSteps: ['сецкај', 'вари'], notes: 'тајна забелешка',
+  visible: true,   // the recipes of these tests are published ones; a recipe saved without this starts hidden
   ingredients: [{ name: 'Паста', quantity: 300, unit: 'GRAM' }],
 };
 async function addRecipe(srv) {
@@ -397,7 +398,7 @@ test('only a logged-in admin can set or remove a picture; a missing recipe is 40
     assert.equal((await putImage(srv, cookie, r.id, JPEG)).status, 404, 'a deleted recipe takes no new picture');
     const gone = (await call(srv, 'GET', '/api/catalog?since=0')).body.recipes.find((x) => x.id === r.id);
     assert.equal(gone.deleted, true);
-    assert.equal(gone.imageUrl, null);
+    assert.ok(!gone.imageUrl, 'the note carries no picture address (the app reads a missing one as none)');
   } finally { await srv.stop(); }
 });
 
@@ -836,4 +837,259 @@ test('a database from before categories and the checked mark is upgraded when th
     assert.equal(rec.reviewed, false);
     assert.equal((await adm(srv, cookie, 'PUT', `recipes/${rec.id}/reviewed`, { reviewed: true })).status, 200);
   } finally { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- publishing: which recipes phones may see ----------
+
+const liveIds = async (srv) => (await catalogOf(srv)).recipes.filter((r) => !r.deleted).map((r) => r.id);
+const withName = (name, extra = {}) => ({ ...RECIPE, name, ...extra });
+
+test('a new recipe starts hidden unless it is published on purpose; the admin list says which is which', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const draft = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Нацрт', visible: undefined })).body;
+    const published = (await adm(srv, cookie, 'POST', 'recipes', withName('Објавен', { visible: true }))).body;
+    const list = (await adm(srv, cookie, 'GET', 'recipes')).body;
+    assert.equal(list.find((r) => r.id === draft.id).visible, false);
+    assert.equal(list.find((r) => r.id === published.id).visible, true);
+    assert.deepEqual(await liveIds(srv), [published.id], 'phones see only the published one');
+    assert.equal((await adm(srv, cookie, 'POST', 'recipes', withName('Лош', { visible: 'yes' }))).status, 400);
+    assert.equal((await adm(srv, cookie, 'POST', 'recipes', withName('Лош', { visible: 1 }))).status, 400);
+  } finally { await srv.stop(); }
+});
+
+test('a recipe the admin deletes also reaches phones only as a bare "deleted" note, so its text does not stay public', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const r = (await adm(srv, cookie, 'POST', 'recipes', withName('Избришан тајен рецепт', { visible: true, description: 'тајно описание' }))).body;
+    assert.equal((await catalogOf(srv)).recipes.find((x) => x.id === r.id).name, 'Избришан тајен рецепт', 'while it exists, phones get it in full');
+    await adm(srv, cookie, 'DELETE', 'recipes/' + r.id);
+    const note = (await catalogOf(srv)).recipes.find((x) => x.id === r.id);
+    assert.deepEqual(Object.keys(note).sort(), ['deleted', 'id', 'locked', 'updatedAt']);
+    assert.equal(note.deleted, true);
+    const text = JSON.stringify(await catalogOf(srv));
+    for (const secret of ['Избришан тајен рецепт', 'тајно описание', 'сецкај', 'Паста']) assert.ok(!text.includes(secret), `"${secret}" must not stay in the catalog`);
+  } finally { await srv.stop(); }
+});
+
+test('a hidden recipe reaches phones only as a bare "deleted" note that reveals nothing about it', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const r = (await adm(srv, cookie, 'POST', 'recipes', withName('Тајниот рецепт на баба', { visible: false, description: 'многу тајни', notes: 'тајна белешка' }))).body;
+    const note = (await catalogOf(srv)).recipes.find((x) => x.id === r.id);
+    assert.deepEqual(Object.keys(note).sort(), ['deleted', 'id', 'locked', 'updatedAt']);
+    assert.equal(note.deleted, true);
+    const text = JSON.stringify(await catalogOf(srv));
+    for (const secret of ['Тајниот рецепт на баба', 'многу тајни', 'тајна белешка', 'сецкај', 'Паста']) assert.ok(!text.includes(secret), `"${secret}" must not be in the catalog`);
+    // the same with the locked view
+  } finally { await srv.stop(); }
+  const locked = await startServer({ CATALOG_LOCKED: '1' });
+  try {
+    const cookie = await adminCookie(locked);
+    const r = (await adm(locked, cookie, 'POST', 'recipes', withName('Скриен во заклучен', { visible: false }))).body;
+    const note = (await catalogOf(locked)).recipes.find((x) => x.id === r.id);
+    assert.deepEqual(Object.keys(note).sort(), ['deleted', 'id', 'locked', 'updatedAt']);
+  } finally { await locked.stop(); }
+});
+
+test('publishing a recipe sends it to phones, withdrawing it sends the "deleted" note, and doing nothing changes nothing', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const r = (await adm(srv, cookie, 'POST', 'recipes', withName('Ќе го објавам', { visible: false }))).body;
+    const t0 = (await catalogOf(srv)).serverTime;
+    await new Promise((x) => setTimeout(x, 5));
+
+    assert.deepEqual((await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: true })).body, { id: r.id, visible: true });
+    const full = (await catalogOf(srv, t0)).recipes;
+    assert.deepEqual(full.map((x) => [x.id, x.deleted, x.name]), [[r.id, false, 'Ќе го објавам']], 'phones fetch the whole recipe now');
+    assert.equal(full[0].ingredients.length, 1);
+
+    const t1 = (await catalogOf(srv)).serverTime;
+    await new Promise((x) => setTimeout(x, 5));
+    await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: true });
+    assert.equal((await catalogOf(srv, t1)).recipes.length, 0, 'publishing something already published gives phones nothing new');
+
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: false })).body.visible, false);
+    const gone = (await catalogOf(srv, t1)).recipes;
+    assert.deepEqual(gone.map((x) => [x.id, x.deleted]), [[r.id, true]], 'withdrawn: phones are told to drop it');
+
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: 'да' })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, {})).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'recipes/99999/visible', { visible: true })).status, 404);
+    assert.equal((await adm(srv, cookie, 'GET', `recipes/${r.id}/visible`)).status, 404, 'only PUT');
+    const noLogin = await fetch(`${srv.base}/admin/api/recipes/${r.id}/visible`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"visible":true}' });
+    assert.equal(noLogin.status, 401);
+    await adm(srv, cookie, 'DELETE', 'recipes/' + r.id);
+    assert.equal((await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: true })).status, 404, 'a deleted recipe cannot be published');
+  } finally { await srv.stop(); }
+});
+
+test('editing a recipe keeps whether it is published unless the edit says otherwise', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const r = (await adm(srv, cookie, 'POST', 'recipes', withName('Мое', { visible: true }))).body;
+    const edit = (extra) => adm(srv, cookie, 'PUT', 'recipes/' + r.id, { ...RECIPE, name: 'Мое сменето', visible: undefined, ...extra });
+    assert.equal((await edit({})).status, 200);
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).visible, true, 'an edit that does not mention it keeps it published');
+    assert.deepEqual(await liveIds(srv), [r.id]);
+    await edit({ visible: false });
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).visible, false);
+    assert.deepEqual(await liveIds(srv), []);
+    await edit({ visible: true });
+    assert.deepEqual(await liveIds(srv), [r.id]);
+    assert.equal((await edit({ visible: 'x' })).status, 400);
+  } finally { await srv.stop(); }
+});
+
+test('many recipes can be published or withdrawn at once; only real changes count, and bad requests change nothing', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const a = (await adm(srv, cookie, 'POST', 'recipes', withName('А', { visible: false }))).body;
+    const b = (await adm(srv, cookie, 'POST', 'recipes', withName('Б', { visible: true }))).body;
+    const c = (await adm(srv, cookie, 'POST', 'recipes', withName('В', { visible: false }))).body;
+    const gone = (await adm(srv, cookie, 'POST', 'recipes', withName('Г', { visible: false }))).body;
+    await adm(srv, cookie, 'DELETE', 'recipes/' + gone.id);
+
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'recipes/bulk-visible', { ids: [a.id, b.id, c.id, gone.id], visible: true })).body, { changed: 2 }, 'Б was already published and Г is deleted');
+    assert.deepEqual((await liveIds(srv)).sort(), [a.id, b.id, c.id]);
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'recipes/bulk-visible', { ids: [a.id, b.id, c.id], visible: true })).body, { changed: 0 });
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'recipes/bulk-visible', { ids: [a.id, c.id], visible: false })).body, { changed: 2 });
+    assert.deepEqual(await liveIds(srv), [b.id]);
+
+    for (const bad of [{ ids: [], visible: true }, { ids: 'x', visible: true }, { ids: [1.5], visible: true }, { ids: ['1'], visible: true }, { ids: [a.id] },
+      { ids: [a.id], visible: 'true' }, { ids: Array.from({ length: 501 }, (_, i) => i + 1), visible: true }]) {
+      assert.equal((await adm(srv, cookie, 'PUT', 'recipes/bulk-visible', bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+    }
+    assert.deepEqual(await liveIds(srv), [b.id], 'the refused requests changed nothing');
+    assert.equal((await fetch(srv.base + '/admin/api/recipes/bulk-visible', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes/bulk-visible')).status, 404, 'only PUT');
+  } finally { await srv.stop(); }
+});
+
+test('the picture of a hidden recipe is not served to the public, but the admin can still set it; it appears when the recipe is published', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const r = (await adm(srv, cookie, 'POST', 'recipes', withName('Скриен со слика', { visible: false }))).body;
+    const put = await putImage(srv, cookie, r.id, JPEG);
+    assert.equal(put.status, 200, 'the admin can add a picture before publishing');
+    const url = (await put.json()).imageUrl;
+    assert.equal((await fetch(srv.base + url)).status, 404, 'but the public cannot fetch it while the recipe is hidden');
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes')).body.find((x) => x.id === r.id).imageUrl, url, 'the admin list still shows it');
+    await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: true });
+    assert.equal((await fetch(srv.base + url)).status, 200);
+    await adm(srv, cookie, 'PUT', `recipes/${r.id}/visible`, { visible: false });
+    assert.equal((await fetch(srv.base + url)).status, 404, 'withdrawn again: gone again');
+  } finally { await srv.stop(); }
+});
+
+test('a database from before publishing starts with every existing recipe hidden, and phones are told to drop them', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rucek-upgrade3-'));
+  const dbFile = path.join(dir, 'old.db');
+  const { DatabaseSync } = require('node:sqlite');
+  const old = new DatabaseSync(dbFile);
+  old.exec(`
+    CREATE TABLE recipes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT, servings INTEGER NOT NULL DEFAULT 3, prep_minutes INTEGER NOT NULL DEFAULT 0, cook_minutes INTEGER NOT NULL DEFAULT 0, category TEXT, tags TEXT NOT NULL DEFAULT '[]', steps TEXT NOT NULL DEFAULT '[]', notes TEXT, deleted INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, reviewed INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE recipe_ingredients (id INTEGER PRIMARY KEY AUTOINCREMENT, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE, name TEXT NOT NULL, quantity REAL NOT NULL, unit TEXT NOT NULL, notes TEXT, sort_order INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO recipes (name, category, updated_at) VALUES ('Стар еден', 'PASTA', 5), ('Стар два', 'PASTA', 5);
+    INSERT INTO recipes (name, category, updated_at, deleted) VALUES ('Избришан', 'PASTA', 5, 1);
+  `);
+  old.close();
+  const srv = await startServer({ DB_PATH: dbFile });
+  try {
+    const cookie = await adminCookie(srv);
+    const list = (await adm(srv, cookie, 'GET', 'recipes')).body;
+    assert.deepEqual(list.map((r) => [r.name, r.visible]), [['Стар два', false], ['Стар еден', false]]);
+    const since = await catalogOf(srv, 6);
+    assert.deepEqual(since.recipes.map((r) => [r.deleted, Object.keys(r).length]).sort(), [[true, 4], [true, 4]], 'a phone that has them is told to drop both (and nothing else about them)');
+    assert.equal((await adm(srv, cookie, 'PUT', 'recipes/bulk-visible', { ids: list.map((r) => r.id), visible: true })).body.changed, 2);
+    assert.equal((await liveIds(srv)).length, 2);
+  } finally { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- suggested recipes: the admin inbox ----------
+
+test('the app endpoint for suggestions needs a sign-in token (401), or answers 503 while accounts are off', async () => {
+  const on = await startServer({ FIREBASE_PROJECT_ID: 'test-project' });
+  try {
+    assert.equal((await call(on, 'POST', '/api/suggestions')).status, 401);
+    assert.equal((await call(on, 'POST', '/api/suggestions', { authorization: 'Bearer not-a-jwt' })).status, 401);
+    assert.equal((await call(on, 'GET', '/api/suggestions')).status, 404, 'only POST');
+  } finally { await on.stop(); }
+  const off = await startServer();
+  try { assert.equal((await call(off, 'POST', '/api/suggestions', { authorization: 'Bearer a.b.c' })).status, 503); } finally { await off.stop(); }
+});
+
+test('an admin sees the suggestions, opens their pictures, and turns one into a hidden draft recipe with its picture', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rucek-inbox-'));
+  const dbFile = path.join(dir, 'inbox.db');
+  const srv = await startServer({ DB_PATH: dbFile });
+  const { DatabaseSync } = require('node:sqlite');
+  const { createUserStore } = require('../users');
+  const { createSuggestions } = require('../suggestions');
+  const { validateRecipe } = require('../lib/recipe-input');
+  const second = new DatabaseSync(dbFile);   // stands in for the app's endpoint: the same database the server uses
+  try {
+    const users = createUserStore(second);
+    const sg = createSuggestions(second, users, {});
+    const person = users.upsertSession({ uid: 'friend', provider: 'google.com' });
+    const withPicture = sg.add(person.id, validateRecipe({ ...RECIPE, name: 'Пита од пријател', visible: undefined, description: 'бабина' }), { consent: true, senderName: 'Марија', image: JPEG }).id;
+    const plain = sg.add(person.id, validateRecipe({ ...RECIPE, name: 'Без слика', visible: undefined }), { consent: true }).id;
+
+    const cookie = await adminCookie(srv);
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'suggestions/count')).body, { count: 2 });
+    const list = (await adm(srv, cookie, 'GET', 'suggestions')).body;
+    assert.deepEqual(list.map((s) => [s.recipe.name, s.hasImage, s.senderName]), [['Без слика', false, null], ['Пита од пријател', true, 'Марија']]);
+
+    const img = await fetch(`${srv.base}/admin/api/suggestions/${withPicture}/image`, { headers: { cookie } });
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get('content-type'), 'image/jpeg');
+    assert.equal(img.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), JPEG);
+    assert.equal((await fetch(`${srv.base}/admin/api/suggestions/${plain}/image`, { headers: { cookie } })).status, 404);
+
+    const accepted = await adm(srv, cookie, 'POST', `suggestions/${withPicture}/accept`);
+    assert.equal(accepted.status, 200);
+    const draft = (await adm(srv, cookie, 'GET', 'recipes')).body.find((r) => r.id === accepted.body.recipeId);
+    assert.equal(draft.name, 'Пита од пријател');
+    assert.equal(draft.visible, false, 'a draft: hidden until the admin publishes it');
+    assert.equal(draft.reviewed, false);
+    assert.equal(draft.description, 'бабина');
+    assert.equal(draft.ingredients.length, 1);
+    assert.ok(draft.imageUrl, 'the picture came along');
+    assert.deepEqual(await liveIds(srv), [], 'nobody else sees it');
+    assert.equal((await fetch(srv.base + draft.imageUrl)).status, 404, 'and its picture is not public either, while it is hidden');
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'suggestions/count')).body, { count: 1 });
+    assert.equal((await adm(srv, cookie, 'POST', `suggestions/${withPicture}/accept`)).status, 409);
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'suggestions?status=accepted')).body.map((s) => s.recipeId), [draft.id]);
+
+    assert.equal((await adm(srv, cookie, 'POST', `suggestions/${plain}/reject`)).status, 200);
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'suggestions/count')).body, { count: 0 });
+    assert.equal((await adm(srv, cookie, 'GET', 'suggestions?status=rejected')).body.length, 1);
+    assert.equal((await adm(srv, cookie, 'GET', 'suggestions?status=nonsense')).status, 400);
+    assert.equal((await adm(srv, cookie, 'DELETE', `suggestions/${plain}`)).status, 200);
+    assert.equal((await adm(srv, cookie, 'GET', 'suggestions?status=all')).body.length, 1);
+    assert.equal((await adm(srv, cookie, 'POST', 'suggestions/9999/accept')).status, 404);
+    assert.equal((await adm(srv, cookie, 'DELETE', 'suggestions/9999')).status, 404);
+    assert.equal((await adm(srv, cookie, 'GET', 'suggestions/abc/image')).status, 404);
+  } finally { second.close(); await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the suggestion inbox is for the admin only', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    for (const [m, p] of [['GET', 'suggestions'], ['GET', 'suggestions/count'], ['GET', 'suggestions/1/image'], ['POST', 'suggestions/1/accept'], ['POST', 'suggestions/1/reject'], ['DELETE', 'suggestions/1']]) {
+      const res = await fetch(`${srv.base}/admin/api/${p}`, { method: m });
+      assert.equal(res.status, 401, `${m} ${p} without login`);
+    }
+    assert.equal((await adm(srv, cookie, 'GET', 'suggestions')).status, 200);
+    assert.equal((await adm(srv, cookie, 'PUT', 'suggestions/1/accept')).status, 404, 'wrong method');
+  } finally { await srv.stop(); }
 });

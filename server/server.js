@@ -12,6 +12,8 @@ const { createAppCheckVerifier } = require('./lib/app-check');
 const { createUserStore } = require('./users');
 const { createLimits } = require('./limits');
 const { createSync, createSyncApi } = require('./sync');
+const { createSuggestions, createSuggestionsApi } = require('./suggestions');
+const { validateRecipe, bad, str } = require('./lib/recipe-input');
 const { createIdentity, clientAddress } = require('./identity');
 const { RECIPE_CATEGORIES, UNITS } = require('./constants');
 
@@ -62,6 +64,8 @@ const ALLOWED_PROVIDERS = (process.env.ALLOWED_PROVIDERS || 'anonymous,google.co
 const users = createUserStore(store.db);
 const sync = createSync(store.db, users);
 const syncApi = createSyncApi(sync, users);
+const suggestions = createSuggestions(store.db, users, { saveRecipe: store.saveRecipe, setRecipeImage: store.setRecipeImage });
+const suggestionsApi = createSuggestionsApi(suggestions, users, validateRecipe);
 const limits = createLimits(store.db, users, { getMany: store.getRecipesByIds, all: store.allRecipesFull });
 
 // CATALOG_LOCKED=1: the public catalog stops sending description, steps, notes and tags (they come only with an
@@ -188,52 +192,12 @@ function readJson(req, maxBytes = 1_000_000) {
 
 // ---------- validation ----------
 
-const bad = (msg) => new HttpError(400, msg);
-const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const optStr = (v, max) => str(v, max) || null;
-const int = (v, min, max, label) => {
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < min || n > max) throw bad(`${label}: невалидна вредност.`);
-  return n;
-};
-
 function validateIngredient(b) {
   const name = str(b.name, 100);
   if (!name) throw bad('Името е задолжително.');
   if (!store.isIngredientCategory(b.category)) throw bad('Невалидна категорија.');
   if (!(b.defaultUnit in UNITS)) throw bad('Невалидна единица.');
   return { name, category: b.category, defaultUnit: b.defaultUnit };
-}
-
-function validateRecipe(b) {
-  const name = str(b.name, 150);
-  if (!name) throw bad('Името е задолжително.');
-  if (b.category != null && b.category !== '' && !(b.category in RECIPE_CATEGORIES)) throw bad('Невалидна категорија.');
-  const lines = Array.isArray(b.ingredients) ? b.ingredients : [];
-  if (lines.length === 0) throw bad('Додади барем една состојка.');
-  if (lines.length > 100) throw bad('Премногу состојки.');
-  const ingredients = lines.map((l, i) => {
-    const lname = str(l.name, 100);
-    const qty = Number(l.quantity);
-    if (!lname) throw bad(`Состојка ${i + 1}: недостасува име.`);
-    if (!Number.isFinite(qty) || qty < 0 || qty > 1_000_000) throw bad(`Состојка ${i + 1}: невалидна количина.`);
-    if (!(l.unit in UNITS)) throw bad(`Состојка ${i + 1}: невалидна единица.`);
-    return { name: lname, quantity: qty, unit: l.unit, notes: optStr(l.notes, 200) };
-  });
-  const list = (v, max, maxLen) =>
-    (Array.isArray(v) ? v : []).map((s) => str(s, maxLen)).filter(Boolean).slice(0, max);
-  return {
-    name,
-    description: optStr(b.description, 1000),
-    servings: int(b.servings ?? 3, 1, 100, 'Порции'),
-    prepTimeMinutes: int(b.prepTimeMinutes ?? 0, 0, 10000, 'Време за подготовка'),
-    cookTimeMinutes: int(b.cookTimeMinutes ?? 0, 0, 10000, 'Време за готвење'),
-    category: b.category || null,
-    tags: list(b.tags, 20, 40),
-    instructionSteps: list(b.instructionSteps, 60, 1000),
-    notes: optStr(b.notes, 1000),
-    ingredients,
-  };
 }
 
 // ---------- routing ----------
@@ -297,6 +261,13 @@ async function handle(req, res) {
   }
 
   // Sync: one snapshot per account (see docs/sync-plan.md). The phone sends the revision it was based on.
+  // Recipes suggested from the app (signed-in accounts, guests too). Only stored: the admin decides what becomes a recipe.
+  if (suggestionsApi.handles(m, p)) {
+    const who = await identity.authenticate(req, clientAddress(req));
+    const r = await suggestionsApi.handle(m, p, who, () => readJson(req, 4 * 1024 * 1024));
+    return send(res, r.status, r.body);
+  }
+
   if (syncApi.handles(m, p)) {
     const who = await identity.authenticate(req, clientAddress(req));
     const r = await syncApi.handle(m, p, who, () => readJson(req, 5 * 1024 * 1024));
@@ -381,6 +352,35 @@ async function handle(req, res) {
       throw new HttpError(404, 'Не е пронајдено.');
     }
 
+    // The inbox of suggested recipes: GET /suggestions?status=new|accepted|rejected|all, GET /suggestions/count, GET /suggestions/:id/image,
+    // POST /suggestions/:id/accept (makes a hidden draft recipe), POST /suggestions/:id/reject, DELETE /suggestions/:id
+    if (resource === 'suggestions') {
+      if (parts.length === 1 && m === 'GET') return send(res, 200, suggestions.list(url.searchParams.get('status') || 'new'));
+      if (parts.length === 2 && idRaw === 'count' && m === 'GET') return send(res, 200, { count: suggestions.countNew() });
+      const sid = Number(idRaw);
+      if (!Number.isInteger(sid)) throw new HttpError(404, 'Не е пронајдено.');
+      if (parts.length === 3 && parts[2] === 'image' && m === 'GET') {
+        const image = suggestions.image(sid);
+        if (!image) throw new HttpError(404, 'Не е пронајдено.');
+        res.writeHead(200, {
+          'Content-Type': image.mime, 'Content-Length': image.bytes.length, 'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+        });
+        return res.end(image.bytes);
+      }
+      if (parts.length === 3 && parts[2] === 'accept' && m === 'POST') return send(res, 200, suggestions.accept(sid));
+      if (parts.length === 3 && parts[2] === 'reject' && m === 'POST') return send(res, 200, suggestions.reject(sid));
+      if (parts.length === 2 && m === 'DELETE') return send(res, 200, suggestions.remove(sid));
+      throw new HttpError(404, 'Не е пронајдено.');
+    }
+
+    // Publish or withdraw many recipes at once: PUT /admin/api/recipes/bulk-visible {ids, visible}
+    if (resource === 'recipes' && parts.length === 2 && idRaw === 'bulk-visible') {
+      if (m !== 'PUT') throw new HttpError(404, 'Не е пронајдено.');
+      const body = await readJson(req);
+      return send(res, 200, store.setRecipesVisible(body.ids, body.visible));
+    }
+
     const id = idRaw === undefined ? null : Number(idRaw);
     if (idRaw !== undefined && !Number.isInteger(id)) throw new HttpError(404, 'Не е пронајдено.');
 
@@ -420,6 +420,12 @@ async function handle(req, res) {
       const body = await readJson(req);
       if (typeof body.reviewed !== 'boolean') throw new HttpError(400, 'Невалидна вредност.');
       return send(res, 200, store.setRecipeReviewed(id, body.reviewed));
+    }
+
+    if (resource === 'recipes' && id !== null && parts[2] === 'visible' && parts.length === 3 && m === 'PUT') {
+      const body = await readJson(req);
+      if (typeof body.visible !== 'boolean') throw new HttpError(400, 'Невалидна вредност.');
+      return send(res, 200, store.setRecipeVisible(id, body.visible));
     }
 
     // Any other longer path under a recipe (for example /recipes/5/something) is not a recipe request.

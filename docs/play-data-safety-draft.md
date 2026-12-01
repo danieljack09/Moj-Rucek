@@ -27,9 +27,11 @@ Policy and deletion URLs to enter:
 | **Personal info > User IDs** (Firebase id, our own account id) | Yes | No | Required | Account management, app functionality |
 | **App activity > App interactions** (which server recipes were chosen for a list, and when) | Yes | No | Required to make a list | App functionality (the 72-hour rule and unlocking recipes) |
 | **App activity > Other user-generated content** (pantry, own recipes with their steps, weekly plans, shopping list, favourites: the synced copy) | Yes | No | Not optional (sync runs automatically when signed in) | App functionality (restore on a new phone, use on a second phone) |
+| **Photos and videos > Photos** (only the one picture a person picks and sends with a recipe suggestion; the app has no access to the gallery otherwise: it uses the system photo picker, no permission) | Yes (only when a suggestion with a picture is sent) | No | Optional | App functionality (reviewing suggested recipes) |
+| **App activity > Other user-generated content** also covers the **suggested recipes** (text, optional sender name): stored on our server until the owner deletes them or the account is deleted | Yes (only when sent) | No | Optional | App functionality |
 | **Device or other IDs** (IP address in server logs only; the app collects no device or advertising ID) | Yes (see section 4, point 1) | No | Required (technical) | Security / fraud prevention |
 
-Types that are **not collected**: location, contacts, calendar, photos and videos, audio, files and documents (a backup file you save yourself is your own file, not sent to us), health and fitness, financial info (no payments yet), messages, web browsing, crash logs and diagnostics (no crash reporting tool is included).
+Types that are **not collected**: location, contacts, calendar, videos, other photos, audio, files and documents (a backup file you save yourself is your own file, not sent to us), health and fitness, financial info (no payments yet), messages, web browsing, crash logs and diagnostics (no crash reporting tool is included).
 
 "Shared": we send data only to services that process it for us (Google Firebase, Cloudflare, Netcup). Play does not count a service provider that works on our behalf as "sharing", so the answer is **No data shared with third parties**.
 
@@ -60,3 +62,10 @@ Types that are **not collected**: location, contacts, calendar, photos and video
 - **Analytics or crash reporting:** App activity and Diagnostics change.
 - **Sync** is now included above. If sync ever starts sending reminder settings or other device data, or adds history, update the rows.
 - **AI features:** depending on what is sent to the AI, user-generated content and sharing change.
+
+## 6. Recipe suggestions (added 2026-12-01)
+- "Предложи рецепт" sends a recipe (text, optional picture, optional sender name, consent tick) to our server. Only the owner sees it (admin panel).
+- Data safety: add **Photos** (collected, not shared, optional, app functionality) and keep **User-generated content** (now also suggestions).
+- Deletion: pending/rejected suggestions are deleted with the account (server hook). An accepted and published suggestion becomes a shared recipe with no sender name and stays. The privacy page and the delete page say this.
+- The picture comes from the system photo picker: no storage or camera permission is needed.
+- Closed-test and Play review: mention in the app description that people can suggest recipes (user-generated content, reviewed by the owner before anything is public).

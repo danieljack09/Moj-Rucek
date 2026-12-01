@@ -117,6 +117,16 @@ function transaction(fn) {
   }
 }
 
+// Which recipes phones may see. A recipe that is not visible is withdrawn from the public catalog (phones get a bare "deleted" note and drop it),
+// so a collection can be imported and checked before anyone sees it. Added now: the recipes that exist at this moment start hidden.
+{
+  const columns = db.prepare('PRAGMA table_info(recipes)').all().map((c) => c.name);
+  if (!columns.includes('visible')) {
+    db.exec('ALTER TABLE recipes ADD COLUMN visible INTEGER NOT NULL DEFAULT 1');
+    db.prepare('UPDATE recipes SET visible = 0, updated_at = ? WHERE deleted = 0').run(now());
+  }
+}
+
 // ---------- ingredients ----------
 
 let appGroupCache = null;
@@ -471,7 +481,7 @@ function removeRecipeImage(recipeId) {
 /** The picture served at an address, only while that address is still the current one for that recipe. */
 function getRecipeImage(recipeId, sha) {
   const row = db.prepare(
-    `SELECT i.mime, i.sha, i.bytes FROM recipe_images i JOIN recipes r ON r.id = i.recipe_id WHERE i.recipe_id = ? AND r.deleted = 0`
+    `SELECT i.mime, i.sha, i.bytes FROM recipe_images i JOIN recipes r ON r.id = i.recipe_id WHERE i.recipe_id = ? AND r.deleted = 0 AND r.visible = 1`
   ).get(recipeId);
   if (!row || row.sha !== sha) return null;
   return { mime: row.mime, sha: row.sha, bytes: Buffer.from(row.bytes) };
@@ -502,9 +512,10 @@ function recipeOut(r) {
   };
 }
 
+/** The recipes phones may see (visible and not deleted); the admin uses listRecipesAdmin. */
 function listRecipes() {
   return db
-    .prepare('SELECT * FROM recipes WHERE deleted = 0')
+    .prepare('SELECT * FROM recipes WHERE deleted = 0 AND visible = 1')
     .all()
     .map(recipeOut)
     .sort(byName);
@@ -515,7 +526,7 @@ function listRecipesAdmin() {
   const keys = new Set(db.prepare('SELECT name_key FROM ingredients WHERE deleted = 0').all().map((r) => r.name_key));
   return db.prepare('SELECT * FROM recipes WHERE deleted = 0').all().map((r) => {
     const out = recipeOut(r);
-    return { ...out, reviewed: !!r.reviewed, problems: recipeProblems(out, keys) };
+    return { ...out, reviewed: !!r.reviewed, visible: !!r.visible, problems: recipeProblems(out, keys) };
   }).sort(byName);
 }
 
@@ -526,17 +537,39 @@ function setRecipeReviewed(id, reviewed) {
   return { id, reviewed: !!reviewed };
 }
 
+/** Publishes or withdraws one recipe. Phones must hear about it, so the change stamp moves (only when the state really changes). */
+function setRecipeVisible(id, visible) {
+  const want = visible ? 1 : 0;
+  const row = db.prepare('SELECT visible FROM recipes WHERE id = ? AND deleted = 0').get(id);
+  if (!row) throw new HttpError(404, 'Не е пронајдено.');
+  if (row.visible !== want) db.prepare('UPDATE recipes SET visible = ?, updated_at = ? WHERE id = ?').run(want, now(), id);
+  return { id, visible: !!visible };
+}
+
+/** Publishes or withdraws many recipes at once; returns how many really changed. */
+function setRecipesVisible(ids, visible) {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((i) => Number.isInteger(i))) throw new HttpError(400, 'Невалиден избор.');
+  if (typeof visible !== 'boolean') throw new HttpError(400, 'Невалидна вредност.');
+  const want = visible ? 1 : 0;
+  return transaction(() => {
+    const upd = db.prepare('UPDATE recipes SET visible = ?, updated_at = ? WHERE id = ? AND deleted = 0 AND visible != ?');
+    let changed = 0;
+    for (const id of ids) changed += Number(upd.run(want, now(), id, want).changes);
+    return { changed };
+  });
+}
+
 function getRecipe(id) {
   const r = db.prepare('SELECT * FROM recipes WHERE id = ? AND deleted = 0').get(id);
   if (!r) throw new HttpError(404, 'Не е пронајдено.');
   return recipeOut(r);
 }
 
-/** Full details of the recipes that exist and are not deleted, in the order of [ids]. */
+/** Full details of the recipes that exist, are not deleted and are visible, in the order of [ids]. A hidden recipe is as good as unknown. */
 function getRecipesByIds(ids) {
   const out = [];
   for (const id of ids) {
-    const r = db.prepare('SELECT * FROM recipes WHERE id = ? AND deleted = 0').get(id);
+    const r = db.prepare('SELECT * FROM recipes WHERE id = ? AND deleted = 0 AND visible = 1').get(id);
     if (r) out.push(recipeOut(r));
   }
   return out;
@@ -563,18 +596,21 @@ function saveRecipe(id, d) {
     if (id == null) {
       const res = db
         .prepare(
-          `INSERT INTO recipes (name, description, servings, prep_minutes, cook_minutes, category, tags, steps, notes, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?)`
+          `INSERT INTO recipes (name, description, servings, prep_minutes, cook_minutes, category, tags, steps, notes, updated_at, visible)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)`
         )
-        .run(...cols);
+        .run(...cols, d.visible ? 1 : 0);   // a new recipe is a draft until it is published
       recipeId = Number(res.lastInsertRowid);
     } else {
-      const res = db
-        .prepare(
+      const res = d.visible === undefined
+        ? db.prepare(
           `UPDATE recipes SET name=?, description=?, servings=?, prep_minutes=?, cook_minutes=?, category=?,
              tags=?, steps=?, notes=?, updated_at=? WHERE id=? AND deleted=0`
-        )
-        .run(...cols, id);
+        ).run(...cols, id)
+        : db.prepare(
+          `UPDATE recipes SET name=?, description=?, servings=?, prep_minutes=?, cook_minutes=?, category=?,
+             tags=?, steps=?, notes=?, updated_at=?, visible=? WHERE id=? AND deleted=0`
+        ).run(...cols, d.visible ? 1 : 0, id);
       if (res.changes === 0) throw new HttpError(404, 'Не е пронајдено.');
     }
     writeRecipeLines(recipeId, d.ingredients);
@@ -600,8 +636,12 @@ function catalogSince(since, { locked = false } = {}) {
   const recipes = db
     .prepare('SELECT * FROM recipes WHERE updated_at >= ? AND updated_at < ? ORDER BY id')
     .all(since, serverTime)
-    .map(recipeOut)
-    .map((r) => (locked ? lockedView(r) : { ...r, locked: false }));
+    .map((row) => {
+      // Deleted or not published: phones only learn that it is gone (so one that has it drops it). Nothing about its content is revealed.
+      if (row.deleted || !row.visible) return { id: row.id, deleted: true, updatedAt: row.updated_at, locked: false };
+      const r = recipeOut(row);
+      return locked ? lockedView(r) : { ...r, locked: false };
+    });
   // Clients store `serverTime` and send it back as `since`; anything stamped
   // before it is already included, anything later is picked up next time.
   return { serverTime, ingredients, recipes };
@@ -614,7 +654,7 @@ module.exports = {
   listIngredients, saveIngredient, deleteIngredient,
   isIngredientCategory, listIngredientCategories, addIngredientCategory, updateIngredientCategory, deleteIngredientCategory,
   moveIngredients, listIngredientsAdmin, missingIngredients, addMissingIngredients,
-  listRecipes, listRecipesAdmin, setRecipeReviewed, getRecipe, saveRecipe, deleteRecipe,
+  listRecipes, listRecipesAdmin, setRecipeReviewed, setRecipeVisible, setRecipesVisible, getRecipe, saveRecipe, deleteRecipe,
   catalogSince,
   getRecipesByIds, allRecipesFull,
   setRecipeImage, setRecipeImageFocus, removeRecipeImage, getRecipeImage, MAX_IMAGE_BYTES,
