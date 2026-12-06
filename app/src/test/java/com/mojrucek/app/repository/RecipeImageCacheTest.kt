@@ -162,3 +162,15 @@ class RecipeImageCacheTest {
         assertTrue(other.exists())
     }
 }
+
+class RecipeImageCacheGroupPictureTest {
+    private val cache = RecipeImageCache(java.io.File("."), baseUrl = "https://rucek.display.mk")
+
+    @Test fun groupPicturesAreOurs_withTheirOwnNameShape() {
+        assertEquals("meso-0123456789abcdef.jpg", cache.fileName("https://rucek.display.mk/cimg/meso-0123456789abcdef.jpg"))
+        assertNull("a recipe-style name is not a group picture", cache.fileName("https://rucek.display.mk/cimg/12-0123456789abcdef.jpg"))
+        assertNull("a group name is not a recipe picture", cache.fileName("https://rucek.display.mk/img/meso-0123456789abcdef.jpg"))
+        assertNull(cache.fileName("https://rucek.display.mk/cimg/../meso-0123456789abcdef.jpg"))
+        assertNull(cache.fileName("https://evil.example/cimg/meso-0123456789abcdef.jpg"))
+    }
+}

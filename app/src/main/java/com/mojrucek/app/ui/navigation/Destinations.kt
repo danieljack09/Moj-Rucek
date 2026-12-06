@@ -12,6 +12,10 @@ sealed class Dest(val route: String) {
     data object Home : Dest("home")
     data object Ingredients : Dest("ingredients")
     data object Recipes : Dest("recipes")
+    data object RecipeList : Dest("recipe-list/{key}") {
+        const val PREFIX = "recipe-list/"
+        fun path(key: String) = PREFIX + key
+    }
     data object Planner : Dest("planner")
     data object Shopping : Dest("shopping")
     data object Settings : Dest("settings")

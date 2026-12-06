@@ -140,7 +140,7 @@ private const val MAX_DECODE_PX = 1080
  * when offline for a picture that was never fetched, or when it cannot be read. Other schemes are deliberately not handled.
  */
 @Composable
-private fun rememberAssetPhoto(imageUri: String?): ImageBitmap? {
+internal fun rememberAssetPhoto(imageUri: String?): ImageBitmap? {
     val context = LocalContext.current.applicationContext
     val cache = remember { com.mojrucek.app.repository.RecipeImageCacheHolder.get(context) }
     val key = imageUri?.let { PictureFocus.strip(it) }?.takeIf { it.startsWith(ASSET_PREFIX) || cache.isOurs(it) } ?: return null

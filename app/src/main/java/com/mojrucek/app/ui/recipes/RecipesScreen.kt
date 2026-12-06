@@ -62,7 +62,10 @@ fun RecipesScreen(
     viewModel: RecipesViewModel,
     onOpenRecipe: (Long) -> Unit,
     onAddRecipe: () -> Unit,
-    onSuggestRecipe: () -> Unit = {}
+    /** The name of the group this list shows; null for all recipes. */
+    title: String = "Рецепти",
+    /** Leaves the list for the groups; null when there is nothing to go back to. */
+    onBack: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     var showFilters by remember { mutableStateOf(false) }
@@ -100,7 +103,8 @@ fun RecipesScreen(
                     .onSizeChanged { headerScroll.maxOffset = it.height.toFloat() }
             ) {
                 ScreenHeader(
-                    title = "Рецепти",
+                    title = title,
+                    onBack = onBack,
                     modifier = Modifier.padding(horizontal = Spacing.screenHorizontal)
                 )
                 PillSearchField(
@@ -113,11 +117,6 @@ fun RecipesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = Spacing.screenHorizontal, vertical = 8.dp)
-                )
-                com.mojrucek.app.ui.components.OutlinePillButton(
-                    "Предложи рецепт",
-                    onClick = onSuggestRecipe,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal)
                 )
             }
 

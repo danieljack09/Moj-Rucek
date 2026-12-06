@@ -7,12 +7,15 @@ import com.mojrucek.app.data.relation.RecipeWithIngredients
 import com.mojrucek.app.domain.model.Readiness
 import com.mojrucek.app.domain.model.RecipeMatchResult
 import com.mojrucek.app.domain.util.MacedonianSearch
+import com.mojrucek.app.repository.CatalogSyncRepository
 import com.mojrucek.app.repository.IngredientRepository
 import com.mojrucek.app.repository.RecipeRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -38,8 +41,14 @@ data class RecipesUiState(
 
 class RecipesViewModel(
     private val recipeRepository: RecipeRepository,
-    private val ingredientRepository: IngredientRepository
+    private val ingredientRepository: IngredientRepository,
+    catalogRepository: CatalogSyncRepository,
+    /** The recipe group this list shows ("meso", ...), or null for all recipes. */
+    private val collectionKey: String? = null
 ) : ViewModel() {
+
+    /** The server ids of the recipes in the group; null = no group chosen, every recipe is shown. */
+    private val groupMembers = if (collectionKey == null) flowOf<Set<Long>?>(null) else catalogRepository.observeServerIdsIn(collectionKey).map { it.toSet() }
 
     private val searchQuery = MutableStateFlow("")
     private val categoryFilter = MutableStateFlow<RecipeCategory?>(null)
@@ -54,12 +63,15 @@ class RecipesViewModel(
     val uiState: StateFlow<RecipesUiState> = combine(
         recipeRepository.observeAllWithIngredients(),
         ingredientRepository.observeAll(),
-        filters
-    ) { recipes, inventory, f ->
+        filters,
+        groupMembers
+    ) { recipes, inventory, f, members ->
         val matches = recipeRepository.matchAll(recipes, inventory)
         val byId = recipes.associateBy { it.recipe.id }
 
-        var items = matches.map {
+        var items = matches
+            .filter { members == null || byId.getValue(it.recipeId).recipe.serverId in members }
+            .map {
             val recipe = byId.getValue(it.recipeId).recipe
             RecipeListItem(it, recipe.category, recipe.totalTimeMinutes, recipe.imageUri)
         }

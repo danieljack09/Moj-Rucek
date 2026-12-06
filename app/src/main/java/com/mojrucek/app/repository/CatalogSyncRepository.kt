@@ -3,7 +3,9 @@ package com.mojrucek.app.repository
 import android.content.Context
 import androidx.room.withTransaction
 import com.mojrucek.app.data.AppDatabase
+import com.mojrucek.app.data.entity.CatalogCollection
 import com.mojrucek.app.data.entity.CatalogIngredient
+import com.mojrucek.app.data.entity.CatalogRecipeCollection
 import com.mojrucek.app.data.entity.IngredientCategory
 import com.mojrucek.app.data.entity.Recipe
 import com.mojrucek.app.data.entity.RecipeCategory
@@ -42,6 +44,12 @@ class CatalogSyncRepository(
     /** The synced ingredient list; empty until the first successful sync. */
     fun observeIngredients(): kotlinx.coroutines.flow.Flow<List<CatalogIngredient>> = catalogDao.observeIngredients()
 
+    /** The recipe groups (the tiles on the Recipes screen); empty until the first sync that brings them. */
+    fun observeCollections(): kotlinx.coroutines.flow.Flow<List<CatalogCollection>> = catalogDao.observeCollections()
+
+    /** The server ids of the recipes that are in the group [key]. */
+    fun observeServerIdsIn(key: String): kotlinx.coroutines.flow.Flow<List<Long>> = catalogDao.observeServerIdsIn(key)
+
     /**
      * Downloads the catalog. [full] ignores the remembered marker and asks for everything: the sync the user asks for
      * does that, so a catalog that got out of step with the marker can always be put right from the app.
@@ -53,13 +61,21 @@ class CatalogSyncRepository(
     suspend fun sync(full: Boolean = false): SyncResult = withContext(Dispatchers.IO) {
         try {
             val missingLocally = recipeDao.countServerRecipes() == 0 || catalogDao.countIngredients() == 0
-            val since = if (full || missingLocally) 0L else prefs.getLong(KEY_SINCE, 0L)
+            // Recipe groups arrived with a later version of the app: until one sync has brought them, ask for everything once,
+            // otherwise the recipes that were already here would never be told which group they are in.
+            val groupsNotSeenYet = !prefs.getBoolean(KEY_GROUPS_SEEN, false)
+            val since = if (full || missingLocally || groupsNotSeenYet) 0L else prefs.getLong(KEY_SINCE, 0L)
             val body = download("$CATALOG_URL?since=$since")
             val catalog = json.decodeFromString<CatalogResponse>(body)
             apply(catalog)
             // Fetch the new pictures now, so the recipes show them offline too (a failure is simply tried again when one is shown).
-            images?.prefetch(catalog.recipes.filter { !it.deleted }.mapNotNull { it.imageUrl }.map { ServerConfig.BASE_URL + it })
-            prefs.edit().putLong(KEY_SINCE, catalog.serverTime).apply()
+            images?.prefetch(
+                (catalog.recipes.filter { !it.deleted }.mapNotNull { it.imageUrl } + (catalog.collections?.mapNotNull { it.imageUrl } ?: emptyList()))
+                    .map { ServerConfig.BASE_URL + it }
+            )
+            prefs.edit().putLong(KEY_SINCE, catalog.serverTime).apply {
+                if (catalog.collections != null) putBoolean(KEY_GROUPS_SEEN, true)   // an older server says nothing about groups
+            }.apply()
             SyncResult.Success(catalog.ingredients.size, catalog.recipes.size)
         } catch (e: Exception) {
             SyncResult.Failure(e.message ?: e.javaClass.simpleName)
@@ -83,6 +99,11 @@ class CatalogSyncRepository(
     }
 
     private suspend fun apply(catalog: CatalogResponse) = database.withTransaction {
+        // The list of groups always comes whole: what it holds is what the screen shows. (Absent = an older server: leave as it is.)
+        catalog.collections?.let { list ->
+            catalogDao.clearCollections()
+            catalogDao.insertCollections(list.map { CatalogCollection(it.key, it.name, it.subtitle, it.sortOrder, it.imageUrl) })
+        }
         for (i in catalog.ingredients) {
             if (i.deleted) {
                 catalogDao.deleteIngredient(i.id)
@@ -103,6 +124,7 @@ class CatalogSyncRepository(
             val existing = recipeDao.findByServerId(r.id)
             if (r.deleted) {
                 existing?.let { recipeDao.deleteRecipe(it) }
+                catalogDao.clearRecipeCollections(r.id)
                 continue
             }
             val recipe = Recipe(
@@ -130,6 +152,11 @@ class CatalogSyncRepository(
                 recipeDao.updateRecipe(recipe)
                 existing.id
             }
+            // Which groups the recipe is in (absent = an older server: leave as it is).
+            r.collections?.let { keys ->
+                catalogDao.clearRecipeCollections(r.id)
+                catalogDao.insertRecipeCollections(keys.distinct().map { CatalogRecipeCollection(r.id, it) })
+            }
             recipeDao.replaceIngredients(
                 recipeId,
                 r.ingredients.mapIndexed { index, line ->
@@ -151,7 +178,18 @@ class CatalogSyncRepository(
     private data class CatalogResponse(
         val serverTime: Long,
         val ingredients: List<ServerIngredient> = emptyList(),
-        val recipes: List<ServerRecipe> = emptyList()
+        val recipes: List<ServerRecipe> = emptyList(),
+        /** All the recipe groups, every time; null when the server is an older one that has none. */
+        val collections: List<ServerCollection>? = null
+    )
+
+    @Serializable
+    private data class ServerCollection(
+        val key: String,
+        val name: String = "",
+        val subtitle: String? = null,
+        val sortOrder: Int = 0,
+        val imageUrl: String? = null
     )
 
     @Serializable
@@ -181,6 +219,8 @@ class CatalogSyncRepository(
         /** Which point of the picture stays in view when it is cropped: 0 = left/top edge, 0.5 = middle, 1 = right/bottom edge. */
         val imageFocusX: Float? = null,
         val imageFocusY: Float? = null,
+        /** The keys of the groups the recipe is in; null from an older server. */
+        val collections: List<String>? = null,
         val deleted: Boolean = false
     )
 
@@ -195,5 +235,7 @@ class CatalogSyncRepository(
     private companion object {
         const val CATALOG_URL = "${ServerConfig.BASE_URL}/api/catalog"
         const val PREFS = "catalog_sync"
-        const val KEY_SINCE = "since"    }
+        const val KEY_SINCE = "since"
+        const val KEY_GROUPS_SEEN = "groups_seen"
+    }
 }

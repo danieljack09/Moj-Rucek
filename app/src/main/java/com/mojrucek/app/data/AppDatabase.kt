@@ -9,7 +9,9 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mojrucek.app.data.dao.AppSettingsDao
 import com.mojrucek.app.data.dao.CatalogDao
+import com.mojrucek.app.data.entity.CatalogCollection
 import com.mojrucek.app.data.entity.CatalogIngredient
+import com.mojrucek.app.data.entity.CatalogRecipeCollection
 import com.mojrucek.app.data.dao.FavoriteCountDao
 import com.mojrucek.app.data.dao.FavoriteDao
 import com.mojrucek.app.data.dao.IngredientDao
@@ -40,11 +42,13 @@ import java.io.File
         WeeklyPlan::class,
         AppSettings::class,
         CatalogIngredient::class,
+        CatalogCollection::class,
+        CatalogRecipeCollection::class,
         RecipeFavorite::class,
         RecipeFavoriteCount::class,
         UnlockedRecipeDetail::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -68,7 +72,7 @@ abstract class AppDatabase : RoomDatabase() {
         private const val DB_NAME = "mojrucek.db"
 
         /** Must match `version` in the @Database annotation above. */
-        const val SCHEMA_VERSION = 6
+        const val SCHEMA_VERSION = 7
 
         fun getInstance(context: Context): AppDatabase =
             instance ?: synchronized(this) {
@@ -85,7 +89,7 @@ abstract class AppDatabase : RoomDatabase() {
                         // Continue without the extra copy.
                     }
                     Room.databaseBuilder(app, AppDatabase::class.java, DB_NAME)
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                         .build()
                         .also { instance = it }
                 }
@@ -166,6 +170,28 @@ abstract class AppDatabase : RoomDatabase() {
                         "refreshedAt INTEGER NOT NULL, " +
                         "PRIMARY KEY(serverId))"
                 )
+            }
+        }
+
+        /** Adds the recipe groups from the server (the tiles on the Recipes screen) and which server recipes are in which group. Both start empty; the next sync fills them. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS catalog_collections (" +
+                        "collectionKey TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "subtitle TEXT, " +
+                        "sortOrder INTEGER NOT NULL, " +
+                        "imageUrl TEXT, " +
+                        "PRIMARY KEY(collectionKey))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS catalog_recipe_collections (" +
+                        "serverId INTEGER NOT NULL, " +
+                        "collectionKey TEXT NOT NULL, " +
+                        "PRIMARY KEY(serverId, collectionKey))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_catalog_recipe_collections_collectionKey ON catalog_recipe_collections (collectionKey)")
             }
         }
 

@@ -34,10 +34,15 @@ class RecipeImageCache(
     /** The cache file name for [url] ("12-0123456789abcdef.jpg"), or null when [url] is not one of our picture addresses. */
     fun fileName(url: String): String? {
         if (!allowHttp && !baseUrl.startsWith("https://")) return null
-        val prefix = "$baseUrl/img/"
-        if (!url.startsWith(prefix)) return null
-        val name = url.removePrefix(prefix)
-        return name.takeIf { NAME.matches(it) }
+        // Recipe pictures (/img/12-<hash>.jpg) and the pictures of recipe groups (/cimg/meso-<hash>.jpg): each address kind has its own name shape,
+        // so a file name can never belong to both.
+        val recipePrefix = "$baseUrl/img/"
+        val groupPrefix = "$baseUrl/cimg/"
+        return when {
+            url.startsWith(recipePrefix) -> url.removePrefix(recipePrefix).takeIf { NAME.matches(it) }
+            url.startsWith(groupPrefix) -> url.removePrefix(groupPrefix).takeIf { GROUP_NAME.matches(it) }
+            else -> null
+        }
     }
 
     /** True for an address this cache may fetch. */
@@ -117,6 +122,7 @@ class RecipeImageCache(
         const val MAX_BYTES = 2 * 1024 * 1024
         const val KEEP = 300
         private val NAME = Regex("^[0-9]{1,18}-[0-9a-f]{16}\\.(jpg|png|webp)$")
+        private val GROUP_NAME = Regex("^[a-z]{1,20}-[0-9a-f]{16}\\.(jpg|png|webp)$")
     }
 }
 

@@ -12,6 +12,7 @@ import com.mojrucek.app.repository.RecipeRepository
 import com.mojrucek.app.repository.decodesAsPicture
 import com.mojrucek.app.session.ServerConfig
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,5 +92,52 @@ class RecipePicturesInstrumentedTest {
         assertFalse(decodesAsPicture(file("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".toByteArray())))
         assertFalse(decodesAsPicture(file(ByteArray(4000) { 7 })))
         assertFalse(decodesAsPicture(File(context.cacheDir, "does-not-exist-${System.nanoTime()}")))
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class RecipeGroupsInstrumentedTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private lateinit var db: AppDatabase
+    private lateinit var sync: CatalogSyncRepository
+
+    @Before fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        sync = CatalogSyncRepository(context, db)
+    }
+    @After fun tearDown() { db.close() }
+
+    private fun body(groups: String?, keys: String?, id: Int = 5, deleted: Boolean = false) =
+        """{"serverTime":1,"ingredients":[],${groups?.let { "\"collections\":$it," } ?: ""}"recipes":[{"id":$id,"name":"Р","servings":3,
+        "ingredients":[]${keys?.let { ",\"collections\":$it" } ?: ""},"deleted":$deleted}]}"""
+
+    private val two = """[{"key":"meso","name":"Месо","subtitle":"а","sortOrder":1,"imageUrl":null},{"key":"posno","name":"Посно","sortOrder":2}]"""
+
+    @Test fun groupsAndMembershipsAreStored_andReplacedWhole() = runBlocking {
+        sync.applyForTest(body(two, """["meso","posno"]"""))
+        assertEquals(2, db.catalogDao().observeCollections().first().size)
+        assertEquals(listOf(5L), db.catalogDao().observeServerIdsIn("posno").first())
+        sync.applyForTest(body("""[{"key":"meso","name":"Месо","sortOrder":1}]""", """["meso"]"""))
+        assertEquals(listOf("meso"), db.catalogDao().observeCollections().first().map { it.collectionKey })
+        assertTrue(db.catalogDao().observeServerIdsIn("posno").first().isEmpty())
+    }
+
+    @Test fun anOlderServerWithoutGroups_changesNothing() = runBlocking {
+        sync.applyForTest(body(two, """["meso"]"""))
+        sync.applyForTest(body(null, null))
+        assertEquals(2, db.catalogDao().observeCollections().first().size)
+        assertEquals(listOf(5L), db.catalogDao().observeServerIdsIn("meso").first())
+    }
+
+    @Test fun aDeletedRecipe_leavesNoMembership() = runBlocking {
+        sync.applyForTest(body(two, """["meso"]"""))
+        sync.applyForTest(body(null, null, deleted = true))
+        assertTrue(db.catalogDao().observeServerIdsIn("meso").first().isEmpty())
+    }
+
+    @Test fun aRecipeInNoGroup_hasNoRows() = runBlocking {
+        sync.applyForTest(body(two, """["meso"]"""))
+        sync.applyForTest(body(null, "[]"))
+        assertTrue(db.catalogDao().observeServerIdsIn("meso").first().isEmpty())
     }
 }

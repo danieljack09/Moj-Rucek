@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +85,9 @@ fun MojRucekNavHost(container: AppContainer) {
     var pickDayInPlanner by remember { mutableStateOf<Int?>(null) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = bottomNavItems.any { it.dest.route == currentRoute }
+    // The list of one recipe group is a step below the Recipes tab: the bar stays, with Recipes marked.
+    val inRecipeList = currentRoute == Dest.RecipeList.route
+    val showBottomBar = inRecipeList || bottomNavItems.any { it.dest.route == currentRoute }
 
     // The bar slides off the bottom while a list is scrolled down and returns on a small scroll back up.
     val barScroll = remember { BottomBarScrollState() }
@@ -108,12 +111,16 @@ fun MojRucekNavHost(container: AppContainer) {
                         .onSizeChanged { barScroll.maxOffset = it.height.toFloat() }
                         .offset { IntOffset(0, barScroll.offset.roundToInt()) },
                     items = pillNavItems,
-                    selectedRoute = currentRoute,
+                    selectedRoute = if (inRecipeList) Dest.Recipes.route else currentRoute,
                     onSelect = { item ->
-                        navController.navigate(item.route) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                        if (inRecipeList && item.route == Dest.Recipes.route) {
+                            navController.popBackStack(Dest.Recipes.route, false)   // the Recipes tab always leads back to the groups
+                        } else {
+                            navController.navigate(item.route) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
                     }
                 )
@@ -219,14 +226,30 @@ fun MojRucekNavHost(container: AppContainer) {
             }
 
             composable(Dest.Recipes.route) {
-                val vm: RecipesViewModel = viewModel(factory = GenericViewModelFactory {
-                    RecipesViewModel(container.recipeRepository, container.ingredientRepository)
+                val vm: com.mojrucek.app.ui.recipes.RecipeCollectionsViewModel = viewModel(factory = GenericViewModelFactory {
+                    com.mojrucek.app.ui.recipes.RecipeCollectionsViewModel(container.catalogSyncRepository)
+                })
+                com.mojrucek.app.ui.recipes.RecipeCollectionsScreen(
+                    viewModel = vm,
+                    onOpen = { key -> navController.navigate(Dest.RecipeList.path(key)) },
+                    onAddRecipe = { navController.navigate(Dest.RecipeNew.route) },
+                    onSuggestRecipe = { navController.navigate(Dest.RecipeSuggest.route) }
+                )
+            }
+
+            composable(Dest.RecipeList.route, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
+                val key = entry.arguments?.getString("key") ?: com.mojrucek.app.ui.recipes.ALL_RECIPES_KEY
+                val group = key.takeIf { it != com.mojrucek.app.ui.recipes.ALL_RECIPES_KEY }
+                val tiles by container.catalogSyncRepository.observeCollections().collectAsState(initial = emptyList())
+                val vm: RecipesViewModel = viewModel(key = "recipes-$key", factory = GenericViewModelFactory {
+                    RecipesViewModel(container.recipeRepository, container.ingredientRepository, container.catalogSyncRepository, group)
                 })
                 RecipesScreen(
                     viewModel = vm,
                     onOpenRecipe = { id -> navController.navigate(Dest.RecipeDetail.path(id)) },
                     onAddRecipe = { navController.navigate(Dest.RecipeNew.route) },
-                    onSuggestRecipe = { navController.navigate(Dest.RecipeSuggest.route) }
+                    title = if (group == null) "Сите рецепти" else (tiles.firstOrNull { it.collectionKey == group }?.name ?: "Рецепти"),
+                    onBack = { navController.popBackStack() }
                 )
             }
 
