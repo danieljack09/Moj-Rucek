@@ -10,6 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mojrucek.app.data.dao.AppSettingsDao
 import com.mojrucek.app.data.dao.CatalogDao
 import com.mojrucek.app.data.entity.CatalogIngredient
+import com.mojrucek.app.data.dao.FavoriteCountDao
 import com.mojrucek.app.data.dao.FavoriteDao
 import com.mojrucek.app.data.dao.IngredientDao
 import com.mojrucek.app.data.dao.OwnershipDao
@@ -21,6 +22,7 @@ import com.mojrucek.app.data.entity.Ingredient
 import com.mojrucek.app.data.entity.PlannedMeal
 import com.mojrucek.app.data.entity.Recipe
 import com.mojrucek.app.data.entity.RecipeFavorite
+import com.mojrucek.app.data.entity.RecipeFavoriteCount
 import com.mojrucek.app.data.entity.RecipeIngredient
 import com.mojrucek.app.data.entity.UnlockedRecipeDetail
 import com.mojrucek.app.data.dao.UnlockedDetailsDao
@@ -39,9 +41,10 @@ import java.io.File
         AppSettings::class,
         CatalogIngredient::class,
         RecipeFavorite::class,
+        RecipeFavoriteCount::class,
         UnlockedRecipeDetail::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -55,6 +58,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun catalogDao(): CatalogDao
     abstract fun ownershipDao(): OwnershipDao
     abstract fun favoriteDao(): FavoriteDao
+    abstract fun favoriteCountDao(): FavoriteCountDao
     abstract fun unlockedDetailsDao(): UnlockedDetailsDao
 
     companion object {
@@ -64,7 +68,7 @@ abstract class AppDatabase : RoomDatabase() {
         private const val DB_NAME = "mojrucek.db"
 
         /** Must match `version` in the @Database annotation above. */
-        const val SCHEMA_VERSION = 5
+        const val SCHEMA_VERSION = 6
 
         fun getInstance(context: Context): AppDatabase =
             instance ?: synchronized(this) {
@@ -81,7 +85,7 @@ abstract class AppDatabase : RoomDatabase() {
                         // Continue without the extra copy.
                     }
                     Room.databaseBuilder(app, AppDatabase::class.java, DB_NAME)
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                         .build()
                         .also { instance = it }
                 }
@@ -145,6 +149,22 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE recipes SET description = NULL, instructionSteps = '[]', notes = NULL, tags = '[]' " +
                         "WHERE isUserCreated = 0 AND serverId IS NOT NULL"
+                )
+            }
+        }
+
+        /**
+         * Version 6: how many people favourited each catalog recipe (see RecipeFavoriteCount). Only a cache of
+         * numbers the server sends, so it starts empty and the first refresh fills it; nothing is carried over.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS recipe_favorite_counts (" +
+                        "serverId INTEGER NOT NULL, " +
+                        "count INTEGER NOT NULL, " +
+                        "refreshedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(serverId))"
                 )
             }
         }

@@ -41,6 +41,7 @@ object MkPlural {
     fun servings(n: Int) = count(n, "порција", "порции")
     fun days(n: Int) = count(n, "ден", "дена")
     fun lunches(n: Int) = count(n, "ручек", "ручеци")
+    fun people(n: Int) = count(n, "корисник", "корисници")
 
     /** Unit name that agrees with [amount]: "1 парче", "2 парчиња"; g, kg, ml and l never change. */
     fun unitLabel(amount: Double, unit: MeasurementUnit): String = when (unit) {

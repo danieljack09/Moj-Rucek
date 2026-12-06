@@ -13,6 +13,7 @@ const { createUserStore } = require('./users');
 const { createLimits } = require('./limits');
 const { createSync, createSyncApi } = require('./sync');
 const { createSuggestions, createSuggestionsApi } = require('./suggestions');
+const { createFavorites, createFavoritesApi } = require('./favorites');
 const { validateRecipe, bad, str } = require('./lib/recipe-input');
 const { createIdentity, clientAddress } = require('./identity');
 const { RECIPE_CATEGORIES, UNITS } = require('./constants');
@@ -63,7 +64,9 @@ const ALLOWED_PROVIDERS = (process.env.ALLOWED_PROVIDERS || 'anonymous,google.co
 
 const users = createUserStore(store.db);
 const sync = createSync(store.db, users);
+const favorites = createFavorites(store.db, users);
 const syncApi = createSyncApi(sync, users);
+const favoritesApi = createFavoritesApi(favorites, users);
 const suggestions = createSuggestions(store.db, users, { saveRecipe: store.saveRecipe, setRecipeImage: store.setRecipeImage });
 const suggestionsApi = createSuggestionsApi(suggestions, users, validateRecipe);
 const limits = createLimits(store.db, users, { getMany: store.getRecipesByIds, all: store.allRecipesFull });
@@ -271,6 +274,14 @@ async function handle(req, res) {
   if (syncApi.handles(m, p)) {
     const who = await identity.authenticate(req, clientAddress(req));
     const r = await syncApi.handle(m, p, who, () => readJson(req, 5 * 1024 * 1024));
+    return send(res, r.status, r.body);
+  }
+
+  // How many people have each catalog recipe in favourites. The phone sends its own set and gets back
+  // nothing but numbers: no answer here says who favourited anything.
+  if (favoritesApi.handles(m, p)) {
+    const who = await identity.authenticate(req, clientAddress(req));
+    const r = await favoritesApi.handle(m, p, who, () => readJson(req, 128 * 1024));
     return send(res, r.status, r.body);
   }
 

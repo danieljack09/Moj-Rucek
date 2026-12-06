@@ -7,15 +7,21 @@ import com.mojrucek.app.data.relation.RecipeWithIngredients
 import com.mojrucek.app.domain.model.IngredientLine
 import com.mojrucek.app.domain.model.RecipeMatchResult
 import com.mojrucek.app.domain.unit.UnitConverter
+import com.mojrucek.app.repository.FavoriteCountRepository
 import com.mojrucek.app.repository.IngredientRepository
 import com.mojrucek.app.repository.RecipeRepository
 import com.mojrucek.app.repository.ShoppingListRepository
 import com.mojrucek.app.repository.UnlockedDetailsRepository
 import com.mojrucek.app.domain.limits.RecipeAccess
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -31,12 +37,14 @@ data class RecipeDetailUiState(
     val access: RecipeAccess = RecipeAccess.Locked
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RecipeDetailViewModel(
     private val recipeId: Long,
     private val recipeRepository: RecipeRepository,
     private val ingredientRepository: IngredientRepository,
     private val shoppingListRepository: ShoppingListRepository,
-    private val unlockedDetailsRepository: UnlockedDetailsRepository
+    private val unlockedDetailsRepository: UnlockedDetailsRepository,
+    private val favoriteCountRepository: FavoriteCountRepository
 ) : ViewModel() {
 
     private val desiredServings = MutableStateFlow<Int?>(null)
@@ -77,13 +85,28 @@ class RecipeDetailViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RecipeDetailUiState())
 
+    /**
+     * How many people have this recipe in favourites, as the server last said. Null means no number to show:
+     * the user's own recipe (it exists on this phone alone), or the phone has not been told yet.
+     */
+    val favoriteCount: StateFlow<Int?> = recipeRepository.observeWithIngredients(recipeId)
+        .map { it?.recipe?.serverId }
+        .distinctUntilChanged()
+        .flatMapLatest { serverId -> if (serverId == null) flowOf(null) else favoriteCountRepository.observeCount(serverId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     fun setDesiredServings(servings: Int) {
         desiredServings.value = servings.coerceAtLeast(1)
     }
 
     fun toggleFavorite() {
         val current = uiState.value.recipe ?: return
-        viewModelScope.launch { recipeRepository.setFavorite(current.recipe.id, !current.recipe.isFavorite) }
+        viewModelScope.launch {
+            recipeRepository.setFavorite(current.recipe.id, !current.recipe.isFavorite)
+            // The heart fills in at once from the local change; the number next to it would otherwise stay at the
+            // old value until the next start, which reads as a bug. Sending the set again is cheap and idempotent.
+            if (current.recipe.serverId != null) favoriteCountRepository.refresh()
+        }
     }
 
     fun addMissingToShoppingList() {

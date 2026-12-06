@@ -346,7 +346,10 @@ fun MojRucekNavHost(container: AppContainer) {
             ) { entry ->
                 val recipeId = entry.arguments?.getLong("recipeId") ?: 0L
                 val vm: RecipeDetailViewModel = viewModel(factory = GenericViewModelFactory {
-                    RecipeDetailViewModel(recipeId, container.recipeRepository, container.ingredientRepository, container.shoppingListRepository, container.unlockedDetailsRepository)
+                    RecipeDetailViewModel(
+                        recipeId, container.recipeRepository, container.ingredientRepository,
+                        container.shoppingListRepository, container.unlockedDetailsRepository, container.favoriteCountRepository
+                    )
                 })
                 RecipeDetailScreen(
                     viewModel = vm,

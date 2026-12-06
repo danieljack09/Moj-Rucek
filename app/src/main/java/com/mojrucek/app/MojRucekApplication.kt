@@ -65,6 +65,9 @@ class MojRucekApplication : Application() {
                         container.listPermission.refreshState()
                         // Then bring the account's data in step with the server (quiet; a conflict is only reported).
                         container.syncService.syncNow(manual = false)
+                        // How many people favourited each catalog recipe: sends this account's own set and
+                        // keeps the numbers. Quiet — a failure just leaves the last numbers in place.
+                        runCatching { container.favoriteCountRepository.refresh() }
                     }
                 }
         }
