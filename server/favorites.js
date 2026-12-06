@@ -42,12 +42,15 @@ function createFavorites(db, users, { now = Date.now } = {}) {
   const insert = db.prepare('INSERT OR IGNORE INTO recipe_favorites (user_id, recipe_id, created_at) VALUES (?, ?, ?)');
   const removeOne = db.prepare('DELETE FROM recipe_favorites WHERE user_id = ? AND recipe_id = ?');
   const removeMine = db.prepare('DELETE FROM recipe_favorites WHERE user_id = ?');
+  // Only signed-in accounts count. A guest is an anonymous account that is lost when the app is deleted: the reinstall is a NEW guest,
+  // so the same person would be counted twice. (A guest who signs in keeps the same id and is counted from then on, once.)
   // Only recipes phones may actually see are counted: a withdrawn or deleted one must not keep a number.
   const selectCounts = db.prepare(`
     SELECT f.recipe_id AS id, COUNT(*) AS n
     FROM recipe_favorites f
     JOIN recipes r ON r.id = f.recipe_id
-    WHERE r.deleted = 0 AND r.visible = 1
+    JOIN users u ON u.id = f.user_id
+    WHERE r.deleted = 0 AND r.visible = 1 AND u.kind = 'REGISTERED'
     GROUP BY f.recipe_id
   `);
 

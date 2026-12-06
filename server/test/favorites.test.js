@@ -165,3 +165,26 @@ test('only the two favourite routes are handled', () => {
   assert.ok(!api.handles('GET', '/api/favorites/1'));
   assert.ok(!api.handles('GET', '/api/sync'));
 });
+
+test('a guest does not count: a reinstall makes a new guest, and the same person would be counted twice', () => {
+  const { favorites, user } = setup();
+  const g1 = user('guest-1', 'anonymous');
+  favorites.replaceForUser(g1.id, [1]);
+  assert.deepEqual(favorites.counts(), {}, 'a guest alone adds nothing');
+  const g2 = user('guest-2', 'anonymous');   // the reinstall
+  favorites.replaceForUser(g2.id, [1]);
+  assert.deepEqual(favorites.counts(), {}, 'and neither does the second one');
+  const me = user('me', 'google.com');
+  favorites.replaceForUser(me.id, [1]);
+  assert.deepEqual(favorites.counts(), { 1: 1 }, 'a signed-in account counts once');
+});
+
+test('a guest who signs in is counted from then on, once (the account id stays)', () => {
+  const { favorites, user } = setup();
+  const g = user('guest-3', 'anonymous');
+  favorites.replaceForUser(g.id, [2]);
+  assert.deepEqual(favorites.counts(), {});
+  const same = user('guest-3', 'google.com');   // linked: same uid, now a real provider
+  assert.equal(same.id, g.id);
+  assert.deepEqual(favorites.counts(), { 2: 1 });
+});
