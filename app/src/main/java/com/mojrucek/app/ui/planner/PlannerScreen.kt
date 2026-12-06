@@ -95,7 +95,7 @@ fun PlannerScreen(
     // Coming from a day tile on Home: show this week and open the meal choice for that day, so no second tap is needed.
     LaunchedEffect(requestedDay) {
         val day = requestedDay ?: return@LaunchedEffect
-        viewModel.goToThisWeek()
+        viewModel.goToLunchWeek()
         viewModel.recipesForPicker { pickerRecipes = it }
         dayBeingEdited = day
         onRequestHandled()

@@ -147,6 +147,8 @@ class PlannerViewModel(
 
     fun goToPreviousWeek() { weekStart.value = weekStart.value.minusWeeks(1) }
     fun goToNextWeek() { weekStart.value = weekStart.value.plusWeeks(1) }
+    /** The week Home shows: this one, or the next one on a Sunday evening (after 19:00). */
+    fun goToLunchWeek() { weekStart.value = WeekCalculator.mondayOf(WeekCalculator.lunchDay()) }
     fun goToThisWeek() { weekStart.value = WeekCalculator.mondayOf(WeekCalculator.today()) }
 
     fun recipesForPicker(onResult: (List<RecipeWithIngredients>) -> Unit) {

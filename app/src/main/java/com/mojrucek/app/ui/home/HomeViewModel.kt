@@ -61,6 +61,8 @@ data class HomeUiState(
     val today: TodayMealUi? = null,
     /** True after 19:00: the lunch card is about tomorrow, not today. */
     val lunchIsTomorrow: Boolean = false,
+    /** True on a Sunday evening: the week shown on Home is already the next one. */
+    val showsNextWeek: Boolean = false,
     val weekDays: List<WeekDayUi> = emptyList(),
     val unpurchasedShoppingCount: Int = 0,
     val ingredientCount: Int = 0,
@@ -90,7 +92,6 @@ class HomeViewModel(
     val uiState: StateFlow<HomeUiState> = todayFlow.flatMapLatest { (today, lunchDate) ->
         val thisWeekStart = WeekCalculator.mondayOf(today)
         val nextWeekStart = WeekCalculator.nextWeekMonday(today)
-        val todayDayOfWeek = today.dayOfWeek.value
         combine(
             ingredientRepository.observeAll(),
             recipeRepository.observeAllWithIngredients(),
@@ -102,10 +103,12 @@ class HomeViewModel(
         val lunchPlan = if (WeekCalculator.mondayOf(lunchDate) == thisWeekStart) thisWeekPlan else nextWeekPlan
         val todayMeal: PlannedMeal? = lunchPlan?.meals?.firstOrNull { it.dayOfWeek == lunchDate.dayOfWeek.value }
         val todayRecipe = todayMeal?.recipeId?.let { id -> recipes.firstOrNull { it.recipe.id == id } }
-        val householdServings = thisWeekPlan?.weeklyPlan?.householdServings ?: 3
+        // The strip shows the week of the lunch day, so after Sunday 19:00 it is already next week.
+        val shownWeekStart = WeekCalculator.mondayOf(lunchDate)
+        val householdServings = lunchPlan?.weeklyPlan?.householdServings ?: 3
         val inventoryLines = ingredients.map { IngredientLine(it.name, it.normalizedName, it.quantity, it.unit) }
         val weekDays = (1..7).map { dow ->
-            val meal = thisWeekPlan?.meals?.firstOrNull { it.dayOfWeek == dow }
+            val meal = lunchPlan?.meals?.firstOrNull { it.dayOfWeek == dow }
             val recipe = meal?.recipeId?.let { id -> recipes.firstOrNull { it.recipe.id == id } }
             val preview = recipe?.let {
                 val servings = meal.servingsOverride ?: householdServings
@@ -125,9 +128,10 @@ class HomeViewModel(
             }
             WeekDayUi(
                 dow,
-                dow == todayDayOfWeek,
+                // The highlighted day is the one whose lunch is still being planned: tomorrow after 19:00.
+                shownWeekStart.plusDays((dow - 1).toLong()) == lunchDate,
                 recipe?.let { TodayMealUi(it.recipe.id, it.recipe.name) },
-                date = thisWeekStart.plusDays((dow - 1).toLong()),
+                date = shownWeekStart.plusDays((dow - 1).toLong()),
                 preview = preview
             )
         }
@@ -141,6 +145,7 @@ class HomeViewModel(
             isLoading = false,
             today = todayRecipe?.let { TodayMealUi(it.recipe.id, it.recipe.name) },
             lunchIsTomorrow = lunchDate != today,
+            showsNextWeek = shownWeekStart != thisWeekStart,
             weekDays = weekDays,
             unpurchasedShoppingCount = shoppingItems.count { !it.isPurchased },
             ingredientCount = ingredients.size,

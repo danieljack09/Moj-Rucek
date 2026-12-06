@@ -137,7 +137,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(Spacing.betweenSections)
         ) {
             item {
-                HomeHeader(onOpenSettings = onOpenSettings, onOpenAssistant = onOpenAssistant)
+                HomeHeader(onOpenSettings = onOpenSettings, onOpenAssistant = onOpenAssistant, tomorrow = state.lunchIsTomorrow)
             }
 
             item {
@@ -155,6 +155,7 @@ fun HomeScreen(
             item {
                 WeekPreview(
                     days = state.weekDays,
+                    nextWeek = state.showsNextWeek,
                     onOpenRecipe = onOpenRecipe,
                     onOpenPlanner = onOpenPlanner,
                     onPickMealForDay = onPickMealForDay
@@ -205,7 +206,7 @@ fun HomeScreen(
  * buttons (assistant, settings), and the greeting under it at the full width as the screen title.
  */
 @Composable
-private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit) {
+private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit, tomorrow: Boolean) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -226,7 +227,7 @@ private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit) 
             CircleIconButton(Icons.Outlined.Settings, contentDescription = "Поставки", onClick = onOpenSettings)
         }
         Text(
-            "Што ќе готвиме денес?",
+            if (tomorrow) "Што ќе готвиме утре?" else "Што ќе готвиме денес?",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.semantics { heading() }
@@ -274,6 +275,7 @@ private fun DishCircle(icon: ImageVector, size: Dp) {
 @Composable
 private fun WeekPreview(
     days: List<WeekDayUi>,
+    nextWeek: Boolean,
     onOpenRecipe: (Long) -> Unit,
     onOpenPlanner: () -> Unit,
     onPickMealForDay: (Int) -> Unit
@@ -283,7 +285,7 @@ private fun WeekPreview(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val planned = days.count { it.meal != null }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionHeader("Оваа недела", modifier = Modifier.weight(1f))
+            SectionHeader(if (nextWeek) "Идна недела" else "Оваа недела", modifier = Modifier.weight(1f))
             WeekProgress(planned = planned, total = days.size.coerceAtLeast(7))
         }
         // A row of day cards to swipe through, starting at today.
@@ -477,7 +479,7 @@ private fun DayCard(day: WeekDayUi, onClick: () -> Unit, modifier: Modifier = Mo
                 if (day.isToday) {
                     Surface(shape = PillShape, color = colors.darkOlive) {
                         Text(
-                            "Денес",
+                            if (day.date == WeekCalculator.today()) "Денес" else "Утре",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.greenContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
