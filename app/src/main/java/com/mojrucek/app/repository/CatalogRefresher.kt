@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.withLock
  * [sync] is the real download (CatalogSyncRepository.sync); [clock] and [minGapMs] exist so the rules can be tested.
  */
 class CatalogRefresher(
-    private val sync: suspend () -> SyncResult,
+    private val sync: suspend (full: Boolean) -> SyncResult,
     private val clock: () -> Long = System::currentTimeMillis,
     private val minGapMs: Long = MIN_GAP_MS,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -24,8 +24,12 @@ class CatalogRefresher(
     private val lock = Mutex()
     @Volatile private var lastStartedAt = -1L
 
-    /** The user asked: runs for sure, waiting its turn if a refresh is already going. */
-    suspend fun refreshNow(): SyncResult = lock.withLock { runLocked() }
+    /**
+     * The user asked: runs for sure, waiting its turn if a refresh is already going.
+     * [full] asks the server for the whole catalog instead of only what changed; the button in Settings uses it, so a
+     * catalog that got out of step with the remembered marker can be put right without clearing the app's data.
+     */
+    suspend fun refreshNow(full: Boolean = false): SyncResult = lock.withLock { runLocked(full) }
 
     /** Automatic: null when a refresh is running or one started less than the minimum gap ago. */
     suspend fun refreshIfDue(): SyncResult? {
@@ -33,7 +37,7 @@ class CatalogRefresher(
         try {
             val last = lastStartedAt
             if (last >= 0 && clock() - last < minGapMs) return null
-            return runLocked()
+            return runLocked(full = false)
         } finally {
             lock.unlock()
         }
@@ -41,12 +45,12 @@ class CatalogRefresher(
 
     /** Fire and forget, for places with no screen to wait on (returning to the app, the account sync button). */
     fun refreshInBackground(manual: Boolean = false) {
-        scope.launch { if (manual) refreshNow() else refreshIfDue() }
+        scope.launch { if (manual) refreshNow(full = true) else refreshIfDue() }
     }
 
-    private suspend fun runLocked(): SyncResult {
+    private suspend fun runLocked(full: Boolean): SyncResult {
         lastStartedAt = clock()
-        return sync()
+        return sync(full)
     }
 
     companion object {

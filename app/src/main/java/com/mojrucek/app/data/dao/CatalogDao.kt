@@ -18,4 +18,8 @@ interface CatalogDao {
 
     @Query("DELETE FROM catalog_ingredients WHERE serverId = :serverId")
     suspend fun deleteIngredient(serverId: Long)
+
+    /** How many catalog ingredients are here. Zero means the catalog was never downloaded, or it was lost. */
+    @Query("SELECT COUNT(*) FROM catalog_ingredients")
+    suspend fun countIngredients(): Int
 }

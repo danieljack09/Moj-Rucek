@@ -15,8 +15,10 @@ class CatalogRefresherTest {
 
     private var now = 1_000_000L
     private val runs = AtomicInteger()
+    /** What the last download was asked for: true = the whole catalog, false = only what changed. */
+    private val fullAsked = ArrayList<Boolean>()
     private fun refresher(gap: Long = 30_000L, answer: suspend () -> SyncResult = { SyncResult.Success(0, runs.get()) }) =
-        CatalogRefresher(sync = { runs.incrementAndGet(); answer() }, clock = { now }, minGapMs = gap)
+        CatalogRefresher(sync = { full -> runs.incrementAndGet(); fullAsked += full; answer() }, clock = { now }, minGapMs = gap)
 
     @Test fun `a refresh the user asked for always runs, even right after another`() = runBlocking {
         val r = refresher()
@@ -87,6 +89,24 @@ class CatalogRefresherTest {
         first.await(); second.await()
         assertEquals(2, runs.get())
         assertTrue("never two downloads at once", !overlap)
+    }
+
+    @Test fun `the sync the user asks for downloads the whole catalog`() = runBlocking {
+        val r = refresher()
+        r.refreshNow(full = true)
+        assertEquals(listOf(true), fullAsked)
+    }
+
+    @Test fun `an automatic refresh asks only for what changed`() = runBlocking {
+        val r = refresher()
+        r.refreshIfDue()
+        assertEquals(listOf(false), fullAsked)
+    }
+
+    @Test fun `refreshNow without an argument stays incremental, so app start does not download everything`() = runBlocking {
+        val r = refresher()
+        r.refreshNow()
+        assertEquals("the default stays incremental", listOf(false), fullAsked)
     }
 
     @Test fun `a failure does not block the next try`() = runBlocking {

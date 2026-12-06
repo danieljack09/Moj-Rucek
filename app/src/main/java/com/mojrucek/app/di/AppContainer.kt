@@ -43,7 +43,7 @@ class AppContainer(context: Context) {
     val catalogSyncRepository = CatalogSyncRepository(context, database, com.mojrucek.app.repository.RecipeImageCacheHolder.get(context))
 
     /** The one door to the server catalog: one refresh at a time; automatic ones are throttled (app start, coming back, the sync buttons). */
-    val catalogRefresher = com.mojrucek.app.repository.CatalogRefresher({ catalogSyncRepository.sync() })
+    val catalogRefresher = com.mojrucek.app.repository.CatalogRefresher({ full -> catalogSyncRepository.sync(full) })
     val shoppingListRepository = ShoppingListRepository(database.shoppingListDao(), ingredientRepository, currentOwner)
     val plannerRepository = PlannerRepository(
         database.plannerDao(),
