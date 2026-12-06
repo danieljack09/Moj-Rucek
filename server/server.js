@@ -438,7 +438,7 @@ async function handle(req, res) {
         ingredientCategories: Object.fromEntries(categories.map((c) => [c.key, c.label])),
         ingredientCategoryList: categories,
         recipeCategories: RECIPE_CATEGORIES,
-        collections: store.collections.list(),
+        collections: store.collections.listGroups(),
         units: UNITS,
       });
     }

@@ -14,6 +14,13 @@ class CollectionTilesTest {
         assertEquals("Сите рецепти", tiles.last().name)
     }
 
+    @Test fun theAllTileTakesItsNamePictureFromTheServer_andStaysLast() {
+        val tiles = collectionTiles(listOf(group(ALL_RECIPES_KEY, 9, "Целата збирка").copy(imageUrl = "/cimg/all-0123456789abcdef.jpg"), group("meso", 1)))
+        assertEquals(listOf("meso", ALL_RECIPES_KEY), tiles.map { it.key })
+        assertEquals("Целата збирка", tiles.last().name)
+        assertEquals("/cimg/all-0123456789abcdef.jpg", tiles.last().imageUrl)
+    }
+
     @Test fun nameSubtitleAndPictureComeFromTheGroup() {
         val tile = collectionTiles(listOf(CatalogCollection("riba", "Риба", "Свежо", 3, "/cimg/riba-0123456789abcdef.jpg"))).first()
         assertEquals(CollectionTileUi("riba", "Риба", "Свежо", "/cimg/riba-0123456789abcdef.jpg"), tile)

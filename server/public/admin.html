@@ -606,12 +606,12 @@ async function renderSuggestions() {
 
 // ---------- recipe groups (Месо, Посно, ...) ----------
 
-const collectionName = (key) => meta.collections.find((c) => c.key === key)?.name ?? key;
+const collectionName = (key) => meta.collections.find((c) => c.key === key)?.name ?? (key === 'all' ? 'Сите рецепти' : key);
 const collectionChips = (r) => h('div', { class: 'coll-chips' }, (r.collections || []).map((k) => h('span', { class: 'coll-chip' }, collectionName(k))));
 
 async function renderCollections() {
   const list = await api('GET', 'collections');
-  meta.collections = list.map(({ recipeCount, ...c }) => c);
+  meta.collections = list.filter((c) => c.key !== 'all').map(({ recipeCount, ...c }) => c);
   const cards = list.map((c) => {
     const name = h('input', { name: 'cname', value: c.name, maxlength: 40 });
     const subtitle = h('input', { name: 'csub', value: c.subtitle ?? '', maxlength: 120, placeholder: 'Кратко објаснување под името' });
@@ -619,7 +619,7 @@ async function renderCollections() {
     const redraw = async (msg) => { if (msg) flash(msg); await renderCollections(); };
     return h('div', { class: 'card', 'data-key': c.key },
       h('strong', {}, collectionName(c.key)),
-      h('div', { class: 'muted' }, `Рецепти во групата: ${c.recipeCount}`),
+      h('div', { class: 'muted' }, c.key === 'all' ? 'Плочката што ги отвора сите рецепти (во неа не се додаваат рецепти).' : `Рецепти во групата: ${c.recipeCount}`),
       img,
       h('div', { class: 'toolbar' },
         h('input', { type: 'file', name: 'cfile', accept: 'image/jpeg,image/png,image/webp', onchange: async (e) => {
@@ -638,7 +638,7 @@ async function renderCollections() {
         h('button', { class: 'primary', onclick: async () => {
           try { await api('PUT', 'collections/' + c.key, { name: name.value, subtitle: subtitle.value }); await redraw('Зачувано.'); } catch (ex) { flash(ex.message, false); }
         } }, 'Зачувај'),
-        h('button', { onclick: () => { rv.collection = c.key; rv.filter = 'all'; rv.search = ''; rv.category = ''; setTab('recipes'); } }, 'Прикажи ги рецептите')));
+        c.key === 'all' ? null : h('button', { onclick: () => { rv.collection = c.key; rv.filter = 'all'; rv.search = ''; rv.category = ''; setTab('recipes'); } }, 'Прикажи ги рецептите')));
   });
   $('#view').replaceChildren(
     h('div', { class: 'card' }, h('p', { class: 'muted', style: 'margin:0' },

@@ -6,6 +6,9 @@ const EXT_BY_MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'we
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_COLLECTIONS_PER_RECIPE = 10;
 
+/** The key of the "Сите рецепти" tile: it has a name, subtitle and picture like a group, but no recipe is ever put in it. */
+const ALL_KEY = 'all';
+
 /** The groups the Recipes screen offers. Kept by key; the admin may rename them and give each a picture, but not add or remove them. */
 const DEFAULTS = [
   { key: 'meso', name: 'Месо', subtitle: 'Пилешко, свинско, телешко, мелено месо.' },
@@ -13,6 +16,7 @@ const DEFAULTS = [
   { key: 'riba', name: 'Риба', subtitle: 'Риба и морски плодови.' },
   { key: 'testenini', name: 'Тестенини', subtitle: 'Макарони, шпагети, лазањи, рижото.' },
   { key: 'tradicionalni', name: 'Традиционални јадења', subtitle: 'Македонски и балкански специјалитети.' },
+  { key: ALL_KEY, name: 'Сите рецепти', subtitle: 'Целата колекција на рецепти.' },
 ];
 
 /**
@@ -56,6 +60,11 @@ function createCollections(db, { now, transaction, HttpError, detectImage }) {
     /** What phones get with the catalog. */
     list() {
       return db.prepare('SELECT * FROM collections ORDER BY sort_order').all().map(out);
+    },
+
+    /** Only the real groups, the ones a recipe can be put in (not the "Сите рецепти" tile). */
+    listGroups() {
+      return this.list().filter((c) => c.key !== ALL_KEY);
     },
 
     /** The admin's view: also how many recipes are in each (all that are not deleted, published or not). */
@@ -110,7 +119,7 @@ function createCollections(db, { now, transaction, HttpError, detectImage }) {
     setForRecipe(recipeId, keys) {
       if (!Array.isArray(keys) || keys.length > MAX_COLLECTIONS_PER_RECIPE) throw new HttpError(400, 'Невалиден избор на групи.');
       const unique = [...new Set(keys)];
-      for (const k of unique) if (typeof k !== 'string' || !row(k)) throw new HttpError(400, 'Непозната група.');
+      for (const k of unique) if (typeof k !== 'string' || k === ALL_KEY || !row(k)) throw new HttpError(400, 'Непозната група.');
       db.prepare('DELETE FROM recipe_collections WHERE recipe_id = ?').run(recipeId);
       const ins = db.prepare('INSERT INTO recipe_collections (recipe_id, key) VALUES (?, ?)');
       for (const k of unique) ins.run(recipeId, k);
@@ -119,6 +128,7 @@ function createCollections(db, { now, transaction, HttpError, detectImage }) {
     /** Adds many recipes to one collection (or takes them out); returns how many really changed. Those recipes count as changed for phones. */
     bulk(ids, key, add) {
       required(key);
+      if (key === ALL_KEY) throw new HttpError(400, 'Во „Сите рецепти“ не се додаваат рецепти.');
       if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((i) => Number.isInteger(i))) throw new HttpError(400, 'Невалиден избор.');
       if (typeof add !== 'boolean') throw new HttpError(400, 'Невалидна вредност.');
       return transaction(() => {
@@ -141,4 +151,4 @@ function createCollections(db, { now, transaction, HttpError, detectImage }) {
   };
 }
 
-module.exports = { createCollections, DEFAULTS, MAX_COLLECTIONS_PER_RECIPE };
+module.exports = { createCollections, DEFAULTS, ALL_KEY, MAX_COLLECTIONS_PER_RECIPE };

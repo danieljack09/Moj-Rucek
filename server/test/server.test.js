@@ -1104,13 +1104,13 @@ test('the five collections are there from the start, in order, and recipes start
   const srv = await startServer();
   try {
     const cat = await catalogOf(srv);
-    assert.deepEqual(cat.collections.map((c) => c.key), ['meso', 'posno', 'riba', 'testenini', 'tradicionalni']);
-    assert.deepEqual(cat.collections.map((c) => c.name), ['Месо', 'Посно', 'Риба', 'Тестенини', 'Традиционални јадења']);
+    assert.deepEqual(cat.collections.map((c) => c.key), ['meso', 'posno', 'riba', 'testenini', 'tradicionalni', 'all'], 'the "all recipes" tile comes last');
+    assert.deepEqual(cat.collections.map((c) => c.name), ['Месо', 'Посно', 'Риба', 'Тестенини', 'Традиционални јадења', 'Сите рецепти']);
     assert.ok(cat.collections.every((c) => c.subtitle && c.imageUrl === null));
     const cookie = await adminCookie(srv);
     const made = (await adm(srv, cookie, 'POST', 'recipes', RECIPE)).body;
     assert.deepEqual(made.collections, []);
-    assert.deepEqual((await adm(srv, cookie, 'GET', 'meta')).body.collections.map((c) => c.key), cat.collections.map((c) => c.key));
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'meta')).body.collections.map((c) => c.key), ['meso', 'posno', 'riba', 'testenini', 'tradicionalni'], 'the recipe form offers only real groups');
   } finally { await srv.stop(); }
 });
 
@@ -1244,5 +1244,19 @@ test('a hidden recipe still reveals nothing through its collections, and a locke
     await adm(srv, cookie, 'PUT', `recipes/${made.id}/visible`, { visible: false });
     const hidden = (await catalogOf(srv)).recipes.find((r) => r.id === made.id);
     assert.deepEqual(Object.keys(hidden).sort(), ['deleted', 'id', 'locked', 'updatedAt']);
+  } finally { await srv.stop(); }
+});
+
+test('the "all recipes" tile can be renamed and given a picture, but no recipe can be put in it', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const made = (await adm(srv, cookie, 'POST', 'recipes', RECIPE)).body;
+    assert.equal((await adm(srv, cookie, 'PUT', 'recipes/' + made.id, { ...RECIPE, collections: ['all'] })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', { ids: [made.id], key: 'all', add: true })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'collections/all', { name: 'Целата збирка', subtitle: 'Сè на едно место' })).status, 200);
+    const tile = (await catalogOf(srv)).collections.find((c) => c.key === 'all');
+    assert.equal(tile.name, 'Целата збирка');
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'recipes/' + made.id)).body.collections, []);
   } finally { await srv.stop(); }
 });

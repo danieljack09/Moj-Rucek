@@ -59,9 +59,13 @@ const val ALL_RECIPES_KEY = "all"
 data class CollectionTileUi(val key: String, val name: String, val subtitle: String?, val imageUrl: String?)
 
 /** What the tiles are: the groups from the server in their order, then "Сите рецепти" which is always there. */
-fun collectionTiles(groups: List<CatalogCollection>): List<CollectionTileUi> =
-    groups.sortedBy { it.sortOrder }.map { CollectionTileUi(it.collectionKey, it.name, it.subtitle, it.imageUrl) } +
-        CollectionTileUi(ALL_RECIPES_KEY, "Сите рецепти", "Целата колекција на рецепти.", null)
+fun collectionTiles(groups: List<CatalogCollection>): List<CollectionTileUi> {
+    // The server sends the "all recipes" tile like a group (so its name and picture can be set in the admin); an older server does not, then the plain one is used.
+    val all = groups.firstOrNull { it.collectionKey == ALL_RECIPES_KEY }
+    return groups.filter { it.collectionKey != ALL_RECIPES_KEY }.sortedBy { it.sortOrder }
+        .map { CollectionTileUi(it.collectionKey, it.name, it.subtitle, it.imageUrl) } +
+        CollectionTileUi(ALL_RECIPES_KEY, all?.name ?: "Сите рецепти", if (all != null) all.subtitle else "Целата колекција на рецепти.", all?.imageUrl)
+}
 
 class RecipeCollectionsViewModel(catalog: CatalogSyncRepository) : ViewModel() {
     val tiles: StateFlow<List<CollectionTileUi>> =
