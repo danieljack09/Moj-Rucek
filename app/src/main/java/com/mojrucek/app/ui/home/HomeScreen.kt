@@ -143,6 +143,7 @@ fun HomeScreen(
             item {
                 TodayLunchCard(
                     today = state.today,
+                    tomorrow = state.lunchIsTomorrow,
                     onChangeClick = {
                         viewModel.recipesForPicker { pickerRecipes = it }
                         showRecipePicker = true
@@ -239,11 +240,11 @@ private fun HomeHeader(onOpenSettings: () -> Unit, onOpenAssistant: () -> Unit) 
  * "open recipe" link. The dish circle bleeds off the right edge.
  */
 @Composable
-private fun TodayLunchCard(today: TodayMealUi?, onChangeClick: () -> Unit, onOpenRecipe: (Long) -> Unit) {
+private fun TodayLunchCard(today: TodayMealUi?, tomorrow: Boolean, onChangeClick: () -> Unit, onOpenRecipe: (Long) -> Unit) {
     // One button ("pick" / "change"); with a meal planned the whole card opens that recipe, so no second link is needed.
     PromoCard(
-        title = today?.recipeName ?: "Денешен ручек",
-        subtitle = if (today == null) "Нема избрано јадење за денес." else "Денешен ручек",
+        title = today?.recipeName ?: if (tomorrow) "Утрешен ручек" else "Денешен ручек",
+        subtitle = if (today == null) (if (tomorrow) "Нема избрано јадење за утре." else "Нема избрано јадење за денес.") else if (tomorrow) "Утрешен ручек" else "Денешен ручек",
         buttonLabel = if (today == null) "Избери јадење" else "Промени",
         onButtonClick = onChangeClick,
         textWidthFraction = 0.64f,

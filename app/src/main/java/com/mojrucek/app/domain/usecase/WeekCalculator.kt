@@ -16,6 +16,13 @@ object WeekCalculator {
 
     fun today(): LocalDate = LocalDate.now(ZONE)
 
+    /** From this hour on, the evening is over for planning: the lunch to think about is the next day's. */
+    const val LUNCH_CUTOFF_HOUR = 19
+
+    /** The day whose lunch is still worth planning: today until 19:00, tomorrow after it. */
+    fun lunchDay(now: java.time.LocalDateTime = java.time.LocalDateTime.now(ZONE)): LocalDate =
+        if (now.hour >= LUNCH_CUTOFF_HOUR) now.toLocalDate().plusDays(1) else now.toLocalDate()
+
     /** The Monday that starts the ISO week containing [date]. */
     fun mondayOf(date: LocalDate): LocalDate =
         date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))

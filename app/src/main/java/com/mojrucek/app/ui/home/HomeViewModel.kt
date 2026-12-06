@@ -59,6 +59,8 @@ data class WeekDayUi(
 data class HomeUiState(
     val isLoading: Boolean = true,
     val today: TodayMealUi? = null,
+    /** True after 19:00: the lunch card is about tomorrow, not today. */
+    val lunchIsTomorrow: Boolean = false,
     val weekDays: List<WeekDayUi> = emptyList(),
     val unpurchasedShoppingCount: Int = 0,
     val ingredientCount: Int = 0,
@@ -79,13 +81,13 @@ class HomeViewModel(
     /** Current date; re-checked every minute so the screen follows midnight and Monday rollovers. */
     private val todayFlow = flow {
         while (true) {
-            emit(WeekCalculator.today())
+            emit(WeekCalculator.today() to WeekCalculator.lunchDay())
             delay(60_000)
         }
     }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val uiState: StateFlow<HomeUiState> = todayFlow.flatMapLatest { today ->
+    val uiState: StateFlow<HomeUiState> = todayFlow.flatMapLatest { (today, lunchDate) ->
         val thisWeekStart = WeekCalculator.mondayOf(today)
         val nextWeekStart = WeekCalculator.nextWeekMonday(today)
         val todayDayOfWeek = today.dayOfWeek.value
@@ -96,7 +98,9 @@ class HomeViewModel(
             plannerRepository.observePlanForWeek(nextWeekStart),
             shoppingListRepository.observeAll()
         ) { ingredients, recipes, thisWeekPlan, nextWeekPlan, shoppingItems ->
-        val todayMeal: PlannedMeal? = thisWeekPlan?.meals?.firstOrNull { it.dayOfWeek == todayDayOfWeek }
+        // The lunch card follows the lunch day (tomorrow after 19:00), which on a Sunday evening is in next week's plan.
+        val lunchPlan = if (WeekCalculator.mondayOf(lunchDate) == thisWeekStart) thisWeekPlan else nextWeekPlan
+        val todayMeal: PlannedMeal? = lunchPlan?.meals?.firstOrNull { it.dayOfWeek == lunchDate.dayOfWeek.value }
         val todayRecipe = todayMeal?.recipeId?.let { id -> recipes.firstOrNull { it.recipe.id == id } }
         val householdServings = thisWeekPlan?.weeklyPlan?.householdServings ?: 3
         val inventoryLines = ingredients.map { IngredientLine(it.name, it.normalizedName, it.quantity, it.unit) }
@@ -136,6 +140,7 @@ class HomeViewModel(
         HomeUiState(
             isLoading = false,
             today = todayRecipe?.let { TodayMealUi(it.recipe.id, it.recipe.name) },
+            lunchIsTomorrow = lunchDate != today,
             weekDays = weekDays,
             unpurchasedShoppingCount = shoppingItems.count { !it.isPurchased },
             ingredientCount = ingredients.size,
@@ -156,9 +161,9 @@ class HomeViewModel(
     fun setTodayMeal(recipeId: Long?) {
         viewModelScope.launch {
             val defaultServings = settingsRepository.getOnce().defaultHouseholdServings
-            val today = WeekCalculator.today()
-            val plan = plannerRepository.getOrCreatePlan(WeekCalculator.mondayOf(today), defaultServings)
-            plannerRepository.setMeal(plan.weeklyPlan.id, today.dayOfWeek.value, recipeId)
+            val day = WeekCalculator.lunchDay()
+            val plan = plannerRepository.getOrCreatePlan(WeekCalculator.mondayOf(day), defaultServings)
+            plannerRepository.setMeal(plan.weeklyPlan.id, day.dayOfWeek.value, recipeId)
         }
     }
 }
