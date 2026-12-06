@@ -2,7 +2,7 @@ package com.mojrucek.app
 
 import android.app.Application
 import kotlinx.coroutines.flow.filter
-import com.mojrucek.app.debug.SampleRecipes
+import com.mojrucek.app.debug.SampleDataCleanup
 import android.util.Log
 import com.mojrucek.app.di.AppContainer
 import com.mojrucek.app.notification.ExpiryReminderScheduler
@@ -72,17 +72,21 @@ class MojRucekApplication : Application() {
                 }
         }
 
-        // DEBUG builds only: three sample recipes and some kitchen items for testing. Data belongs to an account,
-        // so this waits until one is signed in (and runs again after an account switch); it skips anything that
-        // already exists, so restarting never creates duplicates.
+        // DEBUG builds only: removes the sample recipes and pantry items that older debug builds added for testing. Once per account on
+        // this phone (the account must be signed in, since the data belongs to it); nothing is added any more.
         if (BuildConfig.DEBUG) {
+            val cleaned = getSharedPreferences("sample_cleanup", MODE_PRIVATE)
             applicationScope.launch {
                 container.currentOwner.flow
                     .filter { OwnerKeys.isAccount(it) }
-                    .collectLatest {
-                        runCatching { SampleRecipes.seed(container.recipeRepository, container.ingredientRepository) }
-                            .onSuccess { (recipes, items) -> Log.d("SampleRecipes", "added $recipes recipes, $items kitchen items") }
-                            .onFailure { Log.w("SampleRecipes", "seeding failed", it) }
+                    .collectLatest { owner ->
+                        if (cleaned.getBoolean(owner, false)) return@collectLatest
+                        runCatching { SampleDataCleanup.run(container.recipeRepository, container.ingredientRepository) }
+                            .onSuccess { (recipes, items) ->
+                                cleaned.edit().putBoolean(owner, true).apply()
+                                Log.d("SampleData", "removed $recipes sample recipes, $items sample pantry items")
+                            }
+                            .onFailure { Log.w("SampleData", "cleanup failed", it) }
                     }
             }
         }
