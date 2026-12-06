@@ -106,7 +106,7 @@ fun RecipeCollectionsScreen(
 
 @Composable
 private fun CollectionTile(tile: CollectionTileUi, onClick: () -> Unit) {
-    val photo = rememberAssetPhoto(tile.imageUrl?.let { ServerConfig.BASE_URL + it })
+    val photo = rememberAssetPhoto(tile.imageUrl?.let { ServerConfig.BASE_URL + it }, CARD_DECODE_PX)
     Column(Modifier.clickable(role = Role.Button, onClick = onClick)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1.35f).clip(MaterialTheme.shapes.large).background(MojRucekTheme.colors.greenContainer),

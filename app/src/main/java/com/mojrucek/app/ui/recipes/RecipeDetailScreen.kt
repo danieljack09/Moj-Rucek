@@ -169,6 +169,7 @@ fun RecipeDetailScreen(
             item {
                 Box(Modifier.fillMaxWidth()) {
                     RecipeCover(
+                        decodePx = com.mojrucek.app.ui.recipes.MAX_DECODE_PX,
                         imageUri = recipe.imageUri,
                         category = recipe.category,
                         modifier = Modifier

@@ -58,9 +58,11 @@ fun RecipeCover(
     imageUri: String?,
     category: RecipeCategory?,
     modifier: Modifier = Modifier,
+    /** Longest side the picture is decoded to. Cards show it at about 450 px, so the default keeps lists light; the big recipe page asks for more. */
+    decodePx: Int = CARD_DECODE_PX,
     content: @Composable BoxScope.(showsImage: Boolean) -> Unit = {}
 ) {
-    val photo = rememberAssetPhoto(imageUri)
+    val photo = rememberAssetPhoto(imageUri, decodePx)
     val focus = PictureFocus.of(imageUri)
     val showsImage = photo != null
     Box(
@@ -104,7 +106,7 @@ fun RecipeCover(
  */
 @Composable
 fun RecipeThumb(imageUri: String?, category: RecipeCategory?, modifier: Modifier = Modifier, size: Dp = 40.dp) {
-    val photo = rememberAssetPhoto(imageUri)
+    val photo = rememberAssetPhoto(imageUri, THUMB_DECODE_PX)
     val focus = PictureFocus.of(imageUri)
     if (photo != null) {
         Image(
@@ -122,17 +124,30 @@ fun RecipeThumb(imageUri: String?, category: RecipeCategory?, modifier: Modifier
 private const val ASSET_PREFIX = "file:///android_asset/"
 
 /** Decodes [open]'s stream to at most [MAX_DECODE_PX] on the longest side (halving the size until it fits). */
-private fun decodeScaled(open: () -> java.io.InputStream): ImageBitmap? {
+private fun decodeScaled(maxPx: Int, open: () -> java.io.InputStream): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     open().use { BitmapFactory.decodeStream(it, null, bounds) }
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_DECODE_PX) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     return open().use { BitmapFactory.decodeStream(it, null, options) }?.asImageBitmap()
 }
 
 /** Longest side a photo is decoded to; the largest well (recipe detail hero) is about 70% of the screen width. */
-private const val MAX_DECODE_PX = 1080
+internal const val MAX_DECODE_PX = 1080
+
+/** Cards and tiles show a picture at about 450 px wide; a thumbnail at under 200. */
+internal const val CARD_DECODE_PX = 720
+private const val THUMB_DECODE_PX = 240
+
+/** Pictures already decoded, so scrolling back to a card does not decode it again. Bounded by size (about 24 MB), oldest dropped first. */
+private object DecodedPhotos {
+    private val cache = object : android.util.LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+    fun get(key: String): ImageBitmap? = cache.get(key)
+    fun put(key: String, value: ImageBitmap) { cache.put(key, value) }
+}
 
 /**
  * Loads a recipe photo in the background: a bundled `file:///android_asset/` photo, or the picture of a server recipe (an address of
@@ -140,20 +155,22 @@ private const val MAX_DECODE_PX = 1080
  * when offline for a picture that was never fetched, or when it cannot be read. Other schemes are deliberately not handled.
  */
 @Composable
-internal fun rememberAssetPhoto(imageUri: String?): ImageBitmap? {
+internal fun rememberAssetPhoto(imageUri: String?, maxPx: Int = MAX_DECODE_PX): ImageBitmap? {
     val context = LocalContext.current.applicationContext
     val cache = remember { com.mojrucek.app.repository.RecipeImageCacheHolder.get(context) }
     val key = imageUri?.let { PictureFocus.strip(it) }?.takeIf { it.startsWith(ASSET_PREFIX) || cache.isOurs(it) } ?: return null
-    val photo by produceState<ImageBitmap?>(initialValue = null, key) {
+    val cacheKey = "$key@$maxPx"
+    val photo by produceState<ImageBitmap?>(initialValue = DecodedPhotos.get(cacheKey), key, maxPx) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
                 if (key.startsWith(ASSET_PREFIX)) {
                     val assetPath = key.removePrefix(ASSET_PREFIX)
-                    decodeScaled { context.assets.open(assetPath) }
+                    decodeScaled(maxPx) { context.assets.open(assetPath) }
                 } else {
-                    cache.fetch(key)?.let { file -> decodeScaled { file.inputStream() } }
+                    cache.fetch(key)?.let { file -> decodeScaled(maxPx) { file.inputStream() } }
                 }
-            }.getOrNull()
+            }.getOrNull()?.also { DecodedPhotos.put(cacheKey, it) }
         }
     }
     return photo
