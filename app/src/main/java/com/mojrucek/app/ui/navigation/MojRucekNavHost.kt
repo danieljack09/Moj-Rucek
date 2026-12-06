@@ -271,8 +271,7 @@ fun MojRucekNavHost(container: AppContainer) {
                     SettingsViewModel(
                         navController.context.applicationContext as android.app.Application,
                         container.settingsRepository,
-                        container.backupRepository,
-                        container.catalogRefresher
+                        container.backupRepository
                     )
                 })
                 val accountVm: AccountViewModel = viewModel(factory = GenericViewModelFactory {

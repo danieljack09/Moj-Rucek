@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -224,23 +223,6 @@ fun SettingsScreen(
                     Spacer(Modifier.height(Spacing.betweenCards))
                 }
 
-                // Catalog: heading, explanation, and the sync action as a list row.
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader("Каталог", modifier = Modifier.padding(top = Spacing.betweenSections - Spacing.betweenCards))
-                    Text(
-                        "Листата на намирници и рецептите се преземаат од серверот. Синхронизирај за да ги добиеш најновите промени.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    PillListRow(
-                        title = if (state.isSyncing) "Се синхронизира…" else "Синхронизирај",
-                        // Disabled while syncing, as before.
-                        onClick = if (state.isSyncing) null else viewModel::syncCatalog,
-                        leading = { RowIconCircle(Icons.Outlined.Sync, modifier = Modifier.padding(start = 4.dp)) },
-                        trailing = { if (!state.isSyncing) RowChevron() }
-                    )
-                }
-
                 // Backup: heading, explanation, then save / share / restore rows with line icons.
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader("Резервна копија", modifier = Modifier.padding(top = Spacing.betweenSections - Spacing.betweenCards))
@@ -312,16 +294,6 @@ fun SettingsScreen(
             text = message,
             confirmLabel = "Во ред",
             onConfirm = viewModel::clearSaveMessage
-        )
-    }
-
-    state.syncMessage?.let { message ->
-        AppDialog(
-            onDismissRequest = viewModel::clearSyncMessage,
-            title = "Синхронизација",
-            text = message,
-            confirmLabel = "Во ред",
-            onConfirm = viewModel::clearSyncMessage
         )
     }
 
