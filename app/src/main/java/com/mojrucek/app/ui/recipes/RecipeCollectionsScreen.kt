@@ -95,7 +95,7 @@ fun RecipeCollectionsScreen(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.betweenCards),
                 verticalArrangement = Arrangement.spacedBy(Spacing.betweenSections)
             ) {
-                items(tiles, key = { it.key }) { tile -> CollectionTile(tile, onClick = { onOpen(tile.key) }) }
+                items(tiles) { tile -> CollectionTile(tile, onClick = { onOpen(tile.key) }) }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     OutlinePillButton("Предложи рецепт", onClick = onSuggestRecipe, modifier = Modifier.fillMaxWidth())
                 }
