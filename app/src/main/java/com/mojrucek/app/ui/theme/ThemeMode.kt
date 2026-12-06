@@ -5,20 +5,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** How the app picks its colours: like the phone (the default), or always light, or always dark. */
+/** How the app picks its colours: always light (the default) or always dark. The phone's own setting is not followed. */
 enum class ThemeMode {
-    SYSTEM, LIGHT, DARK;
+    LIGHT, DARK;
 
-    /** Dark or light, given whether the phone itself is in dark mode right now. */
-    fun isDark(systemIsDark: Boolean): Boolean = when (this) {
-        SYSTEM -> systemIsDark
-        LIGHT -> false
-        DARK -> true
-    }
+    /** Dark or light colours for this mode. */
+    val isDark: Boolean get() = this == DARK
 
     companion object {
-        /** The stored name back to a mode; anything missing or unknown means [SYSTEM]. */
-        fun fromStorage(name: String?): ThemeMode = entries.firstOrNull { it.name == name } ?: SYSTEM
+        /** The stored name back to a mode; anything missing or unknown (an older "SYSTEM" included) means [LIGHT]. */
+        fun fromStorage(name: String?): ThemeMode = entries.firstOrNull { it.name == name } ?: LIGHT
     }
 }
 

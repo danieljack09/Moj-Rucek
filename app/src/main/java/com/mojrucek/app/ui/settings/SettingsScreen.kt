@@ -79,7 +79,7 @@ import com.mojrucek.app.domain.text.MkPlural
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
-    themeMode: com.mojrucek.app.ui.theme.ThemeMode = com.mojrucek.app.ui.theme.ThemeMode.SYSTEM,
+    themeMode: com.mojrucek.app.ui.theme.ThemeMode = com.mojrucek.app.ui.theme.ThemeMode.LIGHT,
     onThemeMode: (com.mojrucek.app.ui.theme.ThemeMode) -> Unit = {},
     accountCard: @Composable () -> Unit = {}
 ) {
@@ -218,7 +218,7 @@ fun SettingsScreen(
                     fill = SectionCardFill.GreenContainer,
                     contentPadding = PaddingValues(horizontal = Spacing.cardPadding, vertical = 4.dp)
                 ) {
-                    SettingsRow(title = "Изглед", caption = "Како телефонот, или секогаш светла или темна.")
+                    SettingsRow(title = "Изглед", caption = "Избери светла или темна боја на апликацијата.")
                     ThemeModeSelector(mode = themeMode, onModeChange = onThemeMode)
                     Spacer(Modifier.height(Spacing.betweenCards))
                 }
@@ -351,7 +351,6 @@ private fun ThemeModeSelector(mode: com.mojrucek.app.ui.theme.ThemeMode, onModeC
             .padding(4.dp)
     ) {
         listOf(
-            com.mojrucek.app.ui.theme.ThemeMode.SYSTEM to "Системска",
             com.mojrucek.app.ui.theme.ThemeMode.LIGHT to "Светла",
             com.mojrucek.app.ui.theme.ThemeMode.DARK to "Темна"
         ).forEach { (value, label) ->

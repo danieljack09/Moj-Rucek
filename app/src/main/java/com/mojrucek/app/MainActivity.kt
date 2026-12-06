@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import com.mojrucek.app.ui.auth.AuthGate
 import com.mojrucek.app.ui.theme.MojRucekTheme
@@ -19,7 +18,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as MojRucekApplication).container
 
         setContent {
-            MojRucekTheme(darkTheme = container.themePreference.mode.isDark(isSystemInDarkTheme())) {
+            MojRucekTheme(darkTheme = container.themePreference.mode.isDark) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val permissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()

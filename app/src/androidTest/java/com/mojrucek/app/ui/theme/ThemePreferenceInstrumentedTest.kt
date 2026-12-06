@@ -19,8 +19,8 @@ class ThemePreferenceInstrumentedTest {
     @Before fun clean() { prefs.edit().clear().commit() }
     @After fun cleanAfter() { prefs.edit().clear().commit() }
 
-    @Test fun startsWithThePhonesSetting() {
-        assertEquals(ThemeMode.SYSTEM, ThemePreference(prefs).mode)
+    @Test fun startsLight() {
+        assertEquals(ThemeMode.LIGHT, ThemePreference(prefs).mode)
     }
 
     @Test fun aChoiceIsRememberedNextTime() {
@@ -36,8 +36,13 @@ class ThemePreferenceInstrumentedTest {
         assertEquals(ThemeMode.DARK, pref.mode)
     }
 
-    @Test fun anUnreadableValueFallsBackToTheSystem() {
+    @Test fun anUnreadableValueFallsBackToLight() {
         prefs.edit().putString("theme_mode", "garbage").commit()
-        assertEquals(ThemeMode.SYSTEM, ThemePreference(prefs).mode)
+        assertEquals(ThemeMode.LIGHT, ThemePreference(prefs).mode)
+    }
+
+    @Test fun anOlderSystemChoiceFallsBackToLight() {
+        prefs.edit().putString("theme_mode", "SYSTEM").commit()
+        assertEquals(ThemeMode.LIGHT, ThemePreference(prefs).mode)
     }
 }
