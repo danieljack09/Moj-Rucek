@@ -78,6 +78,18 @@ class AppContainer(context: Context) {
     /** Recipe details the server has unlocked for the signed-in account (empty until a list is made). */
     val unlockedDetailsRepository = com.mojrucek.app.repository.UnlockedDetailsRepository(database.unlockedDetailsDao(), currentOwner, ::serverNowMs)
 
+    /**
+     * How many people favourited each catalog recipe. Refreshed once at app start; the numbers are a cache
+     * of what the server says, never the user's own data.
+     */
+    val favoriteCountRepository = com.mojrucek.app.repository.FavoriteCountRepository(
+        database.favoriteDao(),
+        database.favoriteCountDao(),
+        com.mojrucek.app.session.HttpFavoriteCountServer(),
+        authRepository,
+        currentOwner
+    )
+
     private val limitStateStore = com.mojrucek.app.session.SharedPreferencesLimitStateStore(context)
     private val pendingListRequests = com.mojrucek.app.session.SharedPreferencesPendingRequests(context)
 

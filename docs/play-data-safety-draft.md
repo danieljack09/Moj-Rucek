@@ -1,6 +1,6 @@
 # Google Play Console: Data safety and related answers (DRAFT)
 
-Status: draft for the user to check, written 2026-11-25 and updated the same day for **sync** (version with guest, Google and email sign-in, server limits, one synced copy of the account's data on the server, no ads, no analytics). **Update it before adding ads, analytics, Pro billing or AI.** Wording of Play's form changes now and then; the meaning of each answer is what matters.
+Status: draft for the user to check, written 2026-11-25, updated the same day for **sync** and on 2026-12-06 for the **favourite counts** (version with guest, Google and email sign-in, server limits, one synced copy of the account's data on the server, no ads, no analytics). **Update it before adding ads, analytics, Pro billing or AI.** Wording of Play's form changes now and then; the meaning of each answer is what matters.
 
 Policy and deletion URLs to enter:
 - Privacy policy: `https://rucek.display.mk/privacy`
@@ -26,6 +26,7 @@ Policy and deletion URLs to enter:
 | **Personal info > Name** | Yes (Google's profile name reaches Firebase when signing in with Google; the app does not use it) | No | Optional | Account management |
 | **Personal info > User IDs** (Firebase id, our own account id) | Yes | No | Required | Account management, app functionality |
 | **App activity > App interactions** (which server recipes were chosen for a list, and when) | Yes | No | Required to make a list | App functionality (the 72-hour rule and unlocking recipes) |
+| **App activity > App interactions** (which catalog recipes the account has in favourites) | Yes | No | Not optional (sent at app start when signed in) | App functionality (showing how many people favourited a recipe; the per-account record exists only so the number cannot count the same person twice, and no screen or endpoint ever says who) |
 | **App activity > Other user-generated content** (pantry, own recipes with their steps, weekly plans, shopping list, favourites: the synced copy) | Yes | No | Not optional (sync runs automatically when signed in) | App functionality (restore on a new phone, use on a second phone) |
 | **Photos and videos > Photos** (only the one picture a person picks and sends with a recipe suggestion; the app has no access to the gallery otherwise: it uses the system photo picker, no permission) | Yes (only when a suggestion with a picture is sent) | No | Optional | App functionality (reviewing suggested recipes) |
 | **App activity > Other user-generated content** also covers the **suggested recipes** (text, optional sender name): stored on our server until the owner deletes them or the account is deleted | Yes (only when sent) | No | Optional | App functionality |
@@ -46,7 +47,7 @@ Types that are **not collected**: location, contacts, calendar, videos, other ph
 | Content rating questionnaire | Answer "no" to violence, sexual content, gambling, drugs, user-to-user chat and location sharing. Expect a low rating. |
 | Permissions | `INTERNET`, `POST_NOTIFICATIONS` (reminders), `RECEIVE_BOOT_COMPLETED` (re-plan reminders after a restart). None needs a special declaration form. |
 | Is the app a news, financial, health or government app? | No. |
-| Data deletion: what is deleted? | Account, server record, list records, and the account's data on the phone. Nothing is kept. |
+| Data deletion: what is deleted? | Account, server record, list records, the favourites record behind the counts, and the account's data on the phone. Nothing is kept. |
 
 ## 4. Points that need the user's OK or a check
 
@@ -55,6 +56,8 @@ Types that are **not collected**: location, contacts, calendar, videos, other ph
 3. **Name from Google.** Declared because Firebase receives it, even though the app does not use it.
 4. **Encryption at rest:** the form only asks about transit. The synced copy sits unencrypted (by the app) in our server database, readable by whoever operates the server. This is fine for the form and the privacy page now says so. If you want, client-side encryption of the copy can be added later; it would change what the server can ever read.
 5. **Android Auto Backup:** `allowBackup` is on, so Google may also keep a copy of the app data in the user's own Google backup. Seen in the real test: after a reinstall the phone came back with an older database, which sync then correctly reported as a conflict. This is the user's own backup (not shared with us); it is mentioned in the privacy page.
+
+6. **Favourite counts (added 2026-12-06).** To show "how many people favourited this", the server keeps a pair (account, catalog recipe) for every favourite of a recipe from the catalog. Pairs rather than a plain counter: only pairs keep the number right across a reinstall or a restored backup. What any client can read is a number per recipe and nothing else. The user's own recipes are never sent. The record is deleted with the account. The privacy page lists it as its own row.
 
 ## 5. What changes later
 - **Pro subscription (Play Billing):** add Financial info > Purchase history (collected, for app functionality) and update the privacy policy.

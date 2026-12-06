@@ -74,6 +74,7 @@ import com.mojrucek.app.domain.model.MatchStatus
 import com.mojrucek.app.ui.components.AppDialog
 import com.mojrucek.app.ui.components.AppSnackbarHost
 import com.mojrucek.app.ui.components.CircleIconButton
+import com.mojrucek.app.ui.components.FavoriteCountBadge
 import com.mojrucek.app.ui.components.OutlinePillButton
 import com.mojrucek.app.ui.components.PrimaryPillButton
 import com.mojrucek.app.ui.components.ScreenHeader
@@ -95,6 +96,8 @@ fun RecipeDetailScreen(
     onOpenShopping: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    // How many people favourited this one; null for the user's own recipes and until the server has been asked.
+    val favoriteCount by viewModel.favoriteCount.collectAsState()
     var showCookConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     // Keeps the "go to shopping" button visible after the snackbar is gone.
@@ -180,7 +183,8 @@ fun RecipeDetailScreen(
                         onClick = onBack,
                         modifier = Modifier.align(Alignment.TopStart)
                     )
-                    Row(Modifier.align(Alignment.TopEnd)) {
+                    Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically) {
+                        FavoriteCountBadge(favoriteCount)
                         CircleIconButton(
                             if (recipe.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = "Омилено",

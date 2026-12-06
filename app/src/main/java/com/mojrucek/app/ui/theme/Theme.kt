@@ -2,7 +2,6 @@ package com.mojrucek.app.ui.theme
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -96,7 +95,8 @@ private val DarkColors = darkColorScheme(
 
 @Composable
 fun MojRucekTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    // Light unless the caller asks for dark: the app never follows the phone's own setting.
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
     // A fixed, designed palette: dynamic (wallpaper) colour is never used.
