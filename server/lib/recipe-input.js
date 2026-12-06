@@ -32,6 +32,9 @@ function validateRecipe(b) {
     if (!(l.unit in UNITS)) throw bad(`Состојка ${i + 1}: невалидна единица.`);
     return { name: lname, quantity: qty, unit: l.unit, notes: optStr(l.notes, 200) };
   });
+  if (b.collections !== undefined && (!Array.isArray(b.collections) || b.collections.length > 10 || !b.collections.every((k) => typeof k === 'string' && k.length <= 40))) {
+    throw bad('Невалиден избор на групи.');
+  }
   const list = (v, max, maxLen) =>
     (Array.isArray(v) ? v : []).map((s) => str(s, maxLen)).filter(Boolean).slice(0, max);
   return {
@@ -45,6 +48,7 @@ function validateRecipe(b) {
     instructionSteps: list(b.instructionSteps, 60, 1000),
     notes: optStr(b.notes, 1000),
     visible: b.visible,          // undefined = leave as it is (an edit) / hidden (a new recipe)
+    collections: b.collections,  // undefined = leave as they are (an edit) / none (a new recipe); the keys themselves are checked by the store
     ingredients,
   };
 }

@@ -9,6 +9,7 @@ const { detectImage } = require('./lib/image-type');
 const { recipeProblems } = require('./lib/review');
 const { INGREDIENT_CATEGORIES, UNITS } = require('./constants');
 const crypto = require('node:crypto');
+const { createCollections } = require('./collections');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'catalog.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -116,6 +117,9 @@ function transaction(fn) {
     throw err;
   }
 }
+
+// Recipe collections (Месо, Посно, ...): a recipe may be in several.
+const collections = createCollections(db, { now, transaction, HttpError, detectImage });
 
 // Which recipes phones may see. A recipe that is not visible is withdrawn from the public catalog (phones get a bare "deleted" note and drop it),
 // so a collection can be imported and checked before anyone sees it. Added now: the recipes that exist at this moment start hidden.
@@ -500,6 +504,7 @@ function recipeOut(r) {
     prepTimeMinutes: r.prep_minutes,
     cookTimeMinutes: r.cook_minutes,
     category: r.category,
+    collections: collections.keysOf(r.id),
     tags: parseJsonList(r.tags),
     instructionSteps: parseJsonList(r.steps),
     notes: r.notes,
@@ -614,6 +619,7 @@ function saveRecipe(id, d) {
       if (res.changes === 0) throw new HttpError(404, 'Не е пронајдено.');
     }
     writeRecipeLines(recipeId, d.ingredients);
+    if (d.collections !== undefined) collections.setForRecipe(recipeId, d.collections);   // undefined = leave as they are
     return recipeOut(db.prepare('SELECT * FROM recipes WHERE id=?').get(recipeId));
   });
 }
@@ -644,12 +650,13 @@ function catalogSince(since, { locked = false } = {}) {
     });
   // Clients store `serverTime` and send it back as `since`; anything stamped
   // before it is already included, anything later is picked up next time.
-  return { serverTime, ingredients, recipes };
+  return { serverTime, ingredients, recipes, collections: collections.list() };
 }
 
 
 module.exports = {
   db,
+  collections,
   HttpError,
   listIngredients, saveIngredient, deleteIngredient,
   isIngredientCategory, listIngredientCategories, addIngredientCategory, updateIngredientCategory, deleteIngredientCategory,

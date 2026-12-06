@@ -209,6 +209,22 @@ async function handle(req, res) {
 
   if (p === '/health') return send(res, 200, { ok: true });
 
+  // Collection pictures (the tiles on the Recipes screen): public, cached for a year like the recipe pictures.
+  const collectionImage = /^\/cimg\/([a-z]+)-([0-9a-f]{16})\.(jpg|png|webp)$/.exec(p);
+  if (collectionImage && (m === 'GET' || m === 'HEAD')) {
+    const image = store.collections.getImage(collectionImage[1], collectionImage[2]);
+    if (!image || EXT_MIME[collectionImage[3]] !== image.mime) throw new HttpError(404, 'Не е пронајдено.');
+    res.writeHead(200, {
+      'Content-Type': image.mime,
+      'Content-Length': image.bytes.length,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: `"${image.sha}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+    return res.end(m === 'HEAD' ? undefined : image.bytes);
+  }
+
   // Recipe pictures: public, and cached for a year because the address changes whenever the picture does.
   const imageMatch = /^\/img\/(\d+)-([0-9a-f]{16})\.(jpg|png|webp)$/.exec(p);
   if (imageMatch && (m === 'GET' || m === 'HEAD')) {
@@ -320,6 +336,20 @@ async function handle(req, res) {
       return send(res, 200, { ok: true });
     }
 
+    // Recipe collections are addressed by their key: GET /collections, PUT /collections/:key {name, subtitle}, PUT/DELETE /collections/:key/image
+    if (resource === 'collections') {
+      const key = idRaw === undefined ? null : decodeURIComponent(idRaw);
+      if (key === null && m === 'GET') return send(res, 200, store.collections.listAdmin());
+      if (key !== null && parts.length === 2 && m === 'PUT') {
+        const body = await readJson(req);
+        return send(res, 200, store.collections.update(key, { name: body.name, subtitle: body.subtitle }));
+      }
+      if (key !== null && parts.length === 3 && parts[2] === 'image') {
+        if (m === 'PUT') return send(res, 200, store.collections.setImage(key, await readBuffer(req, store.collections.MAX_IMAGE_BYTES)));
+        if (m === 'DELETE') return send(res, 200, store.collections.removeImage(key));
+      }
+      throw new HttpError(404, 'Не е пронајдено.');
+    }
     // Ingredient categories are addressed by their key (not a number): GET/POST /ingredient-categories, PUT/DELETE /ingredient-categories/:key
     if (resource === 'ingredient-categories' && parts.length <= 2) {
       const key = idRaw === undefined ? null : decodeURIComponent(idRaw);
@@ -374,6 +404,13 @@ async function handle(req, res) {
       throw new HttpError(404, 'Не е пронајдено.');
     }
 
+    // Put many recipes into a collection or take them out: PUT /admin/api/recipes/bulk-collection {ids, key, add}
+    if (resource === 'recipes' && parts.length === 2 && idRaw === 'bulk-collection') {
+      if (m !== 'PUT') throw new HttpError(404, 'Не е пронајдено.');
+      const body = await readJson(req);
+      return send(res, 200, store.collections.bulk(body.ids, body.key, body.add));
+    }
+
     // Publish or withdraw many recipes at once: PUT /admin/api/recipes/bulk-visible {ids, visible}
     if (resource === 'recipes' && parts.length === 2 && idRaw === 'bulk-visible') {
       if (m !== 'PUT') throw new HttpError(404, 'Не е пронајдено.');
@@ -390,6 +427,7 @@ async function handle(req, res) {
         ingredientCategories: Object.fromEntries(categories.map((c) => [c.key, c.label])),
         ingredientCategoryList: categories,
         recipeCategories: RECIPE_CATEGORIES,
+        collections: store.collections.list(),
         units: UNITS,
       });
     }

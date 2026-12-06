@@ -238,3 +238,13 @@ test('without the agreement the endpoint refuses, even for a perfect recipe', as
   assert.deepEqual([e.status, e.code], [400, 'NO_CONSENT']);
   assert.equal(suggestions.countNew(), 0);
 });
+
+test('a person cannot choose the collections of their suggestion: the owner decides, so none reach the draft', async () => {
+  const { api, user, suggestions, made } = setup();
+  const res = await send(api, { uid: 'a', provider: 'google.com' }, { ...recipe(), consent: true, collections: ['meso', 'posno'] });
+  const stored = suggestions.list('new')[0].recipe;
+  assert.equal('collections' in stored, false, 'not even kept in the stored suggestion');
+  suggestions.accept(res.body.id);
+  assert.equal('collections' in made[0].data, false, 'so the accepted draft starts in no collection');
+  assert.equal(made[0].data.visible, false);
+});

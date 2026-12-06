@@ -76,7 +76,7 @@ function createSuggestions(db, users, { saveRecipe, setRecipeImage, now = Date.n
       }
       const waiting = db.prepare("SELECT COUNT(*) AS n FROM recipe_suggestions WHERE status = 'new'").get().n;
       if (waiting >= MAX_WAITING) throw new SuggestionError(503, 'TOO_MANY_WAITING', 'Моментално не примаме нови предлози. Обиди се подоцна.');
-      const { visible, ...data } = recipe;   // a suggestion is never published by itself
+      const { visible, collections, ...data } = recipe;   // a suggestion is never published by itself, and the owner decides its groups
       const res = db.prepare(
         'INSERT INTO recipe_suggestions (user_id, created_at, status, sender_name, data, image_mime, image_bytes) VALUES (?,?,?,?,?,?,?)'
       ).run(userId, now(), 'new', name || null, JSON.stringify(data), mime, bytes);

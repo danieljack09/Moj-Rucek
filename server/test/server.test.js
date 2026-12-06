@@ -55,7 +55,7 @@ test('accounts not configured: /api/session and /api/me answer 503, the rest sti
     assert.equal((await call(srv, 'GET', '/health')).status, 200);
     const cat = await call(srv, 'GET', '/api/catalog?since=0');
     assert.equal(cat.status, 200);
-    assert.deepEqual(Object.keys(cat.body).sort(), ['ingredients', 'recipes', 'serverTime']);
+    assert.deepEqual(Object.keys(cat.body).sort(), ['collections', 'ingredients', 'recipes', 'serverTime']);
   } finally { await srv.stop(); }
 });
 
@@ -1091,5 +1091,158 @@ test('the suggestion inbox is for the admin only', async () => {
     }
     assert.equal((await adm(srv, cookie, 'GET', 'suggestions')).status, 200);
     assert.equal((await adm(srv, cookie, 'PUT', 'suggestions/1/accept')).status, 404, 'wrong method');
+  } finally { await srv.stop(); }
+});
+
+
+// ---------- recipe collections (Месо, Посно, ...) ----------
+
+const PNG_TINY = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const collectionsOf = async (srv, id) => (await catalogOf(srv)).recipes.find((r) => r.id === id).collections;
+
+test('the five collections are there from the start, in order, and recipes start in none', async () => {
+  const srv = await startServer();
+  try {
+    const cat = await catalogOf(srv);
+    assert.deepEqual(cat.collections.map((c) => c.key), ['meso', 'posno', 'riba', 'testenini', 'tradicionalni']);
+    assert.deepEqual(cat.collections.map((c) => c.name), ['Месо', 'Посно', 'Риба', 'Тестенини', 'Традиционални јадења']);
+    assert.ok(cat.collections.every((c) => c.subtitle && c.imageUrl === null));
+    const cookie = await adminCookie(srv);
+    const made = (await adm(srv, cookie, 'POST', 'recipes', RECIPE)).body;
+    assert.deepEqual(made.collections, []);
+    assert.deepEqual((await adm(srv, cookie, 'GET', 'meta')).body.collections.map((c) => c.key), cat.collections.map((c) => c.key));
+  } finally { await srv.stop(); }
+});
+
+test('a recipe can be in several collections; an edit without the field keeps them, an empty list clears them', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const made = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, collections: ['tradicionalni', 'meso', 'meso'] })).body;
+    assert.deepEqual(made.collections, ['meso', 'tradicionalni'], 'in the order of the screen, each once');
+    assert.deepEqual(await collectionsOf(srv, made.id), ['meso', 'tradicionalni'], 'phones get the same');
+
+    const { collections, ...withoutField } = { ...RECIPE, name: 'Преименуван' };
+    const kept = (await adm(srv, cookie, 'PUT', `recipes/${made.id}`, withoutField)).body;
+    assert.deepEqual(kept.collections, ['meso', 'tradicionalni'], 'an edit that says nothing about them leaves them alone');
+
+    const changed = (await adm(srv, cookie, 'PUT', `recipes/${made.id}`, { ...RECIPE, collections: ['posno'] })).body;
+    assert.deepEqual(changed.collections, ['posno']);
+    const cleared = (await adm(srv, cookie, 'PUT', `recipes/${made.id}`, { ...RECIPE, collections: [] })).body;
+    assert.deepEqual(cleared.collections, []);
+  } finally { await srv.stop(); }
+});
+
+test('an unknown or badly shaped collection choice is refused and changes nothing', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const made = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, collections: ['riba'] })).body;
+    for (const bad of [['nema-takva'], 'meso', [1], [null], new Array(11).fill('meso'), { 0: 'meso' }]) {
+      const res = await adm(srv, cookie, 'PUT', `recipes/${made.id}`, { ...RECIPE, name: 'Не', collections: bad });
+      assert.equal(res.status, 400, JSON.stringify(bad));
+    }
+    const after = (await adm(srv, cookie, 'GET', `recipes/${made.id}`)).body;
+    assert.deepEqual(after.collections, ['riba']);
+    assert.equal(after.name, RECIPE.name, 'the whole save was refused, not half of it');
+    assert.equal((await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, collections: ['nema-takva'] })).status, 400);
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes')).body.length, 1, 'no recipe was created by the refused save');
+  } finally { await srv.stop(); }
+});
+
+test('moving a recipe into a collection makes phones fetch it again', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const made = (await adm(srv, cookie, 'POST', 'recipes', RECIPE)).body;
+    const since = (await catalogOf(srv)).serverTime;
+    const bulk = await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', { ids: [made.id], key: 'posno', add: true });
+    assert.deepEqual(bulk.body, { changed: 1 });
+    const res = await call(srv, 'GET', `/api/catalog?since=${since}`);
+    assert.deepEqual(res.body.recipes.map((r) => [r.id, r.collections]), [[made.id, ['posno']]]);
+  } finally { await srv.stop(); }
+});
+
+test('bulk add and remove: counts changes honestly, skips deleted recipes, and the admin list shows how many are in each', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const a = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'А' })).body;
+    const b = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'Б', collections: ['riba'] })).body;
+    const gone = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, name: 'В' })).body;
+    await adm(srv, cookie, 'DELETE', `recipes/${gone.id}`);
+
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', { ids: [a.id, b.id, gone.id, 99999], key: 'riba', add: true })).body, { changed: 1 }, 'only A really changed');
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', { ids: [a.id, b.id], key: 'riba', add: true })).body, { changed: 0 }, 'again: nothing to do');
+    const counts = Object.fromEntries((await adm(srv, cookie, 'GET', 'collections')).body.map((c) => [c.key, c.recipeCount]));
+    assert.equal(counts.riba, 2);
+    assert.equal(counts.meso, 0);
+    assert.deepEqual((await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', { ids: [a.id, b.id], key: 'riba', add: false })).body, { changed: 2 });
+    assert.equal((await adm(srv, cookie, 'GET', 'collections')).body.find((c) => c.key === 'riba').recipeCount, 0);
+
+    for (const bad of [{ ids: [], key: 'riba', add: true }, { ids: 'x', key: 'riba', add: true }, { ids: [1.5], key: 'riba', add: true }, { ids: [a.id], key: 'riba', add: 'da' }]) {
+      assert.equal((await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await adm(srv, cookie, 'PUT', 'recipes/bulk-collection', { ids: [a.id], key: 'nema', add: true })).status, 404);
+    assert.equal((await adm(srv, cookie, 'GET', 'recipes/bulk-collection')).status, 404);
+  } finally { await srv.stop(); }
+});
+
+test('a collection can be renamed and given a picture; the picture is public, cached, and replaced by a new address', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    const renamed = await adm(srv, cookie, 'PUT', 'collections/meso', { name: '  Со месо ', subtitle: 'Пилешко и свинско' });
+    assert.equal(renamed.status, 200);
+    assert.deepEqual([renamed.body.name, renamed.body.subtitle], ['Со месо', 'Пилешко и свинско']);
+    assert.equal((await adm(srv, cookie, 'PUT', 'collections/meso', { name: '   ', subtitle: 'x' })).status, 400);
+    assert.equal((await adm(srv, cookie, 'PUT', 'collections/nema', { name: 'x' })).status, 404);
+
+    const put = (buf) => fetch(`${srv.base}/admin/api/collections/meso/image`, { method: 'PUT', headers: { cookie }, body: buf });
+    const first = await (await put(PNG_TINY)).json();
+    assert.match(first.imageUrl, /^\/cimg\/meso-[0-9a-f]{16}\.png$/);
+    assert.equal((await catalogOf(srv)).collections.find((c) => c.key === 'meso').imageUrl, first.imageUrl, 'phones are told the address');
+    const img = await fetch(srv.base + first.imageUrl);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get('content-type'), 'image/png');
+    assert.match(img.headers.get('cache-control'), /immutable/);
+    assert.equal(img.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG_TINY);
+
+    const second = await (await put(JPEG)).json();
+    assert.notEqual(second.imageUrl, first.imageUrl);
+    assert.equal((await fetch(srv.base + first.imageUrl)).status, 404, 'the old address stops working');
+    assert.equal((await fetch(srv.base + second.imageUrl)).status, 200);
+    assert.equal((await fetch(srv.base + second.imageUrl.replace('meso', 'riba'))).status, 404, 'another collection cannot be reached with this address');
+
+    assert.equal((await put(Buffer.from('это не слика'))).status, 400);
+    assert.equal((await put(Buffer.alloc(2 * 1024 * 1024 + 1, 1))).status, 413);
+    assert.equal((await adm(srv, cookie, 'DELETE', 'collections/meso/image')).body.imageUrl, null);
+    assert.equal((await fetch(srv.base + second.imageUrl)).status, 404);
+  } finally { await srv.stop(); }
+});
+
+test('the collection admin routes need the login; collections cannot be added or removed', async () => {
+  const srv = await startServer();
+  try {
+    const cookie = await adminCookie(srv);
+    for (const [m, p] of [['GET', 'collections'], ['PUT', 'collections/meso'], ['PUT', 'collections/meso/image'], ['DELETE', 'collections/meso/image'], ['PUT', 'recipes/bulk-collection']]) {
+      assert.equal((await fetch(`${srv.base}/admin/api/${p}`, { method: m })).status, 401, `${m} ${p} without login`);
+    }
+    assert.equal((await adm(srv, cookie, 'POST', 'collections', { name: 'Нова' })).status, 404);
+    assert.equal((await adm(srv, cookie, 'DELETE', 'collections/meso')).status, 404);
+    assert.equal((await call(srv, 'GET', '/cimg/meso-0123456789abcdef.jpg')).status, 404, 'public picture route: nothing there');
+  } finally { await srv.stop(); }
+});
+
+test('a hidden recipe still reveals nothing through its collections, and a locked catalog keeps them (they are only names of groups)', async () => {
+  const srv = await startServer({ CATALOG_LOCKED: '1' });
+  try {
+    const cookie = await adminCookie(srv);
+    const made = (await adm(srv, cookie, 'POST', 'recipes', { ...RECIPE, collections: ['meso'] })).body;
+    assert.deepEqual(await collectionsOf(srv, made.id), ['meso']);
+    await adm(srv, cookie, 'PUT', `recipes/${made.id}/visible`, { visible: false });
+    const hidden = (await catalogOf(srv)).recipes.find((r) => r.id === made.id);
+    assert.deepEqual(Object.keys(hidden).sort(), ['deleted', 'id', 'locked', 'updatedAt']);
   } finally { await srv.stop(); }
 });

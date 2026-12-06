@@ -62,6 +62,12 @@
   .progress > div { height:100%; background:var(--accent); }
   select.inline { width:auto; min-width:150px; padding:4px 8px; }
   button.link { border:none; background:none; color:var(--accent); text-decoration:underline; padding:2px 6px; }
+  .coll-chips { display:flex; gap:4px; flex-wrap:wrap; }
+  .coll-chip { display:inline-block; padding:1px 8px; border-radius:999px; background:#e3efe7; color:#2c6a45; font-size:12px; }
+  .coll-pick { display:flex; gap:14px; flex-wrap:wrap; margin:6px 0 0; }
+  .coll-pick label { display:flex; gap:6px; align-items:center; margin:0; color:inherit; font-size:14px; }
+  .coll-pick input { width:auto; }
+  .coll-img { width:160px; height:110px; object-fit:cover; border-radius:12px; background:#eef2ec; display:block; margin:8px 0; }
   .sug-img { max-width:260px; max-height:260px; border-radius:12px; object-fit:cover; display:block; margin:10px 0; background:#eef2ec; }
   .sug-cols { display:flex; gap:24px; flex-wrap:wrap; }
   .sug-cols > div { flex:1 1 260px; }
@@ -98,6 +104,7 @@
       <button class="tab active" data-tab="ingredients">Намирници</button>
       <button class="tab" data-tab="recipes">Рецепти</button>
       <button class="tab" data-tab="suggestions">Предлози</button>
+      <button class="tab" data-tab="collections">Групи</button>
     </div>
     <div id="msg" class="msg" hidden></div>
     <div id="view"></div>
@@ -229,7 +236,7 @@ document.querySelectorAll('.tab').forEach((b) =>
   b.addEventListener('click', () => setTab(b.dataset.tab))
 );
 
-function render() { (tab === 'ingredients' ? renderIngredients : tab === 'recipes' ? renderRecipes : renderSuggestions)(); }
+function render() { (tab === 'ingredients' ? renderIngredients : tab === 'recipes' ? renderRecipes : tab === 'collections' ? renderCollections : renderSuggestions)(); }
 
 const select = (options, value, attrs = {}) =>
   h('select', attrs, Object.entries(options).map(([k, label]) => h('option', { value: k, selected: k === value }, label)));
@@ -597,10 +604,73 @@ async function renderSuggestions() {
     : [h('div', { class: 'card' }, h('p', { style: 'margin:0' }, sv.status === 'new' ? 'Нема нови предлози.' : 'Нема предлози во оваа група.'))]));
 }
 
+// ---------- recipe groups (Месо, Посно, ...) ----------
+
+const collectionName = (key) => meta.collections.find((c) => c.key === key)?.name ?? key;
+const collectionChips = (r) => h('div', { class: 'coll-chips' }, (r.collections || []).map((k) => h('span', { class: 'coll-chip' }, collectionName(k))));
+
+async function renderCollections() {
+  const list = await api('GET', 'collections');
+  meta.collections = list.map(({ recipeCount, ...c }) => c);
+  const cards = list.map((c) => {
+    const name = h('input', { name: 'cname', value: c.name, maxlength: 40 });
+    const subtitle = h('input', { name: 'csub', value: c.subtitle ?? '', maxlength: 120, placeholder: 'Кратко објаснување под името' });
+    const img = c.imageUrl ? h('img', { class: 'coll-img', src: c.imageUrl, alt: '' }) : h('div', { class: 'coll-img' });
+    const redraw = async (msg) => { if (msg) flash(msg); await renderCollections(); };
+    return h('div', { class: 'card', 'data-key': c.key },
+      h('strong', {}, collectionName(c.key)),
+      h('div', { class: 'muted' }, `Рецепти во групата: ${c.recipeCount}`),
+      img,
+      h('div', { class: 'toolbar' },
+        h('input', { type: 'file', name: 'cfile', accept: 'image/jpeg,image/png,image/webp', onchange: async (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          try {
+            const res = await fetch(`/admin/api/collections/${c.key}/image`, { method: 'PUT', body: file });
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Сликата не успеа да се качи.');
+            await redraw('Сликата е качена.');
+          } catch (ex) { flash(ex.message, false); }
+        } }),
+        c.imageUrl ? h('button', { onclick: async () => { try { await api('DELETE', `collections/${c.key}/image`); await redraw('Сликата е отстранета.'); } catch (ex) { flash(ex.message, false); } } }, 'Отстрани слика') : null),
+      h('label', {}, 'Име'), name,
+      h('label', {}, 'Објаснување'), subtitle,
+      h('div', { class: 'sug-actions' },
+        h('button', { class: 'primary', onclick: async () => {
+          try { await api('PUT', 'collections/' + c.key, { name: name.value, subtitle: subtitle.value }); await redraw('Зачувано.'); } catch (ex) { flash(ex.message, false); }
+        } }, 'Зачувај'),
+        h('button', { onclick: () => { rv.collection = c.key; rv.filter = 'all'; rv.search = ''; rv.category = ''; setTab('recipes'); } }, 'Прикажи ги рецептите')));
+  });
+  $('#view').replaceChildren(
+    h('div', { class: 'card' }, h('p', { class: 'muted', style: 'margin:0' },
+      'Групите што ги гледаат корисниците на екранот „Рецепти“ (плус „Сите рецепти“, која е секогаш тука). Во секој рецепт избираш во кои групи припаѓа; рецепт може да е во повеќе. Сликата е за плочката на групата.')),
+    ...cards);
+}
+
+// "Add all of the list to a group" for the recipe list: one group chosen, then add or remove.
+function collectionBar(list, redraw) {
+  const pick = select(Object.fromEntries(meta.collections.map((c) => [c.key, c.name])), rv.bulkCollection, { name: 'bulkcoll', onchange: (e) => { rv.bulkCollection = e.target.value; } });
+  const run = async (add) => {
+    const ids = list.map((r) => r.id);
+    if (!ids.length) { flash('Листата е празна.', false); return; }
+    const key = pick.value;
+    if (!confirm(`${add ? 'Да се додадат' : 'Да се извадат'} ${plural(ids.length, 'рецепт', 'рецепти')} ${add ? 'во' : 'од'} групата „${collectionName(key)}“?`)) return;
+    try {
+      const res = await api('PUT', 'recipes/bulk-collection', { ids, key, add });
+      flash(`Променети: ${res.changed}.`);
+      await loadRecipes();
+      redraw();
+    } catch (ex) { flash(ex.message, false); }
+  };
+  return h('div', { class: 'toolbar', style: 'margin:0 0 12px' },
+    h('strong', {}, 'Групи за рецептите од листата:'), pick,
+    h('button', { name: 'coll-add', onclick: () => run(true) }, `Додади (${list.length})`),
+    h('button', { name: 'coll-remove', onclick: () => run(false) }, `Извади (${list.length})`));
+}
+
 // ---------- recipes ----------
 
 // view state of the recipe list, kept while moving between screens
-const rv = { search: '', category: '', filter: 'all', sort: 'name' };
+const rv = { search: '', category: '', collection: '', bulkCollection: 'meso', filter: 'all', sort: 'name' };
 let recipesCache = [];
 let recipeOrder = [];      // the ids as last shown (filtered and sorted): "save and next" follows it
 
@@ -634,6 +704,7 @@ function renderRecipeList() {
     let list = recipesCache.filter((r) => {
       if (q && !matches(r.name, q) && !r.ingredients.some((l) => matches(l.name, q))) return false;
       if (rv.category && (rv.category === NONE ? !!r.category : r.category !== rv.category)) return false;
+      if (rv.collection && (rv.collection === NONE ? r.collections.length > 0 : !r.collections.includes(rv.collection))) return false;
       if (rv.filter === 'unchecked') return !r.reviewed;
       if (rv.filter === 'checked') return r.reviewed;
       if (rv.filter === 'problems') return warnCount(r) > 0;
@@ -662,13 +733,15 @@ function renderRecipeList() {
       h('div', { class: 'toolbar', style: 'margin:0 0 12px' },
         h('strong', {}, `Видливи во апликацијата: ${recipesCache.filter((r) => r.visible).length} / ${total}`),
         h('button', { onclick: () => setVisibleMany(list, true) }, `Прикажи ги сите од листата (${list.length})`),
-        h('button', { onclick: () => setVisibleMany(list, false) }, `Скриј ги сите од листата (${list.length})`)));
+        h('button', { onclick: () => setVisibleMany(list, false) }, `Скриј ги сите од листата (${list.length})`)),
+      collectionBar(list, drawTable));
     holder.replaceChildren(h('table', {},
-      h('tr', {}, h('th'), h('th', {}, 'Име'), h('th', {}, 'Категорија'), h('th', { class: 'num' }, 'Време'), h('th', { class: 'num' }, 'Состојки'), h('th', { class: 'num' }, 'Чекори'), h('th', {}, 'Проверен'), h('th', {}, 'Видлив'), h('th')),
+      h('tr', {}, h('th'), h('th', {}, 'Име'), h('th', {}, 'Категорија'), h('th', {}, 'Групи'), h('th', { class: 'num' }, 'Време'), h('th', { class: 'num' }, 'Состојки'), h('th', { class: 'num' }, 'Чекори'), h('th', {}, 'Проверен'), h('th', {}, 'Видлив'), h('th')),
       list.map((r) => h('tr', { 'data-id': r.id, class: r.visible ? '' : 'dim' },
         h('td', {}, r.imageUrl ? h('img', { class: 'thumb', src: r.imageUrl, alt: '' }) : h('div', { class: 'thumb' })),
         h('td', {}, r.name, r.visible ? null : h('span', { class: 'badge', style: 'background:#eef0ec; color:var(--muted)' }, 'скриен'), r.problems.length ? problemChips(r) : null),
         h('td', {}, meta.recipeCategories[r.category] ?? '—'),
+        h('td', {}, r.collections.length ? collectionChips(r) : '—'),
         h('td', { class: 'num' }, totalTime(r) ? totalTime(r) + ' мин' : '—'),
         h('td', { class: 'num' }, r.ingredients.length),
         h('td', { class: 'num' }, r.instructionSteps.length),
@@ -697,6 +770,7 @@ function renderRecipeList() {
 
   const search = h('input', { placeholder: 'Пребарај рецепт или состојка…', value: rv.search, oninput: (e) => { rv.search = e.target.value; drawTable(); } });
   const cat = select({ '': 'Сите категории', [NONE]: 'Без категорија', ...meta.recipeCategories }, rv.category, { name: 'catfilter', onchange: (e) => { rv.category = e.target.value; drawTable(); } });
+  const collSel = select({ '': 'Сите групи', [NONE]: 'Без група', ...Object.fromEntries(meta.collections.map((c) => [c.key, c.name])) }, rv.collection, { name: 'collfilter', onchange: (e) => { rv.collection = e.target.value; drawTable(); } });
   const filter = select({ all: 'Сите', unchecked: 'Непроверени', checked: 'Проверени', problems: 'Со проблем', nopicture: 'Без слика', visible: 'Видливи во апликацијата', hidden: 'Скриени' }, rv.filter, { name: 'filter', onchange: (e) => { rv.filter = e.target.value; drawTable(); } });
   const sort = select({ name: 'По име', unchecked: 'Непроверени први', problems: 'Најмногу проблеми', time: 'Најдолго време', ingredients: 'Најмногу состојки' }, rv.sort, { name: 'sort', onchange: (e) => { rv.sort = e.target.value; drawTable(); } });
   drawTable();
@@ -704,7 +778,7 @@ function renderRecipeList() {
     h('div', { class: 'card' },
       h('div', { class: 'toolbar' }, h('button', { class: 'primary', onclick: () => renderRecipeForm(null) }, '+ Нов рецепт'), info),
       progress,
-      h('div', { class: 'toolbar' }, search, cat, filter, sort),
+      h('div', { class: 'toolbar' }, search, cat, collSel, filter, sort),
       holder));
 }
 
@@ -795,6 +869,7 @@ function renderRecipeForm(r) {
       instructionSteps: [...steps.children].map((row) => row.querySelector('[name=step]').value.trim()).filter(Boolean),
       notes: f.notes.value,
       visible: f.visible.checked,
+      collections: [...f.querySelectorAll('input[name=coll]:checked')].map((x) => x.value),
       ingredients: [...lines.children].map((row) => ({
         name: row.querySelector('[name=iname]').value,
         quantity: row.querySelector('[name=iqty]').value,
@@ -841,6 +916,9 @@ function renderRecipeForm(r) {
     h('label', { style: 'display:flex; gap:8px; align-items:center; margin:10px 0 0; color:inherit' },
       h('input', { type: 'checkbox', name: 'visible', checked: r ? !!r.visible : false, style: 'width:auto' }),
       'Видлив во апликацијата', h('span', { class: 'muted' }, r ? '' : ' (нов рецепт е скриен додека не го прикажеш)')),
+    h('label', {}, 'Групи (рецептот може да е во повеќе)'),
+    h('div', { class: 'coll-pick' }, meta.collections.map((c) => h('label', {},
+      h('input', { type: 'checkbox', name: 'coll', value: c.key, checked: !!r && (r.collections || []).includes(c.key) }), c.name))),
     h('label', {}, 'Слика'),
     h('div', { class: 'photo-box' }, preview,
       h('div', { class: 'photo-actions' },
