@@ -152,7 +152,7 @@ class SettingsViewModel(
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            syncMessage.value = when (val result = catalogRefresher.refreshNow()) {
+            syncMessage.value = when (val result = catalogRefresher.refreshNow(full = true)) {
                 is SyncResult.Success -> "Синхронизирано: ${MkPlural.ingredients(result.ingredients)}, ${MkPlural.recipes(result.recipes)} ажурирани."
                 is SyncResult.Failure -> "Синхронизацијата не успеа (${result.reason}). Провери интернет врска."
             }

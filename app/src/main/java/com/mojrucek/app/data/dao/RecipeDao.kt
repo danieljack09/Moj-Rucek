@@ -56,6 +56,10 @@ interface RecipeDao {
     }
 
     /** Server catalog recipe lookup used by the catalog sync: shared data, so not owner-scoped. */
+    /** How many server catalog recipes are here, whoever is signed in. Zero means the catalog was never downloaded, or it was lost. */
+    @Query("SELECT COUNT(*) FROM recipes WHERE serverId IS NOT NULL")
+    suspend fun countServerRecipes(): Int
+
     @Query("SELECT * FROM recipes WHERE serverId = :serverId LIMIT 1")
     suspend fun findByServerId(serverId: Long): Recipe?
 

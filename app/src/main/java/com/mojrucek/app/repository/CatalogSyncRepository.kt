@@ -42,9 +42,18 @@ class CatalogSyncRepository(
     /** The synced ingredient list; empty until the first successful sync. */
     fun observeIngredients(): kotlinx.coroutines.flow.Flow<List<CatalogIngredient>> = catalogDao.observeIngredients()
 
-    suspend fun sync(): SyncResult = withContext(Dispatchers.IO) {
+    /**
+     * Downloads the catalog. [full] ignores the remembered marker and asks for everything: the sync the user asks for
+     * does that, so a catalog that got out of step with the marker can always be put right from the app.
+     *
+     * The marker alone is not enough to decide. It is remembered per install and survives signing in or out, an account
+     * switch and account deletion, while the rows it describes may be gone; then an incremental answer is empty and the
+     * recipes could never come back. So an empty catalog here also asks for everything, whatever the marker says.
+     */
+    suspend fun sync(full: Boolean = false): SyncResult = withContext(Dispatchers.IO) {
         try {
-            val since = prefs.getLong(KEY_SINCE, 0L)
+            val missingLocally = recipeDao.countServerRecipes() == 0 || catalogDao.countIngredients() == 0
+            val since = if (full || missingLocally) 0L else prefs.getLong(KEY_SINCE, 0L)
             val body = download("$CATALOG_URL?since=$since")
             val catalog = json.decodeFromString<CatalogResponse>(body)
             apply(catalog)
