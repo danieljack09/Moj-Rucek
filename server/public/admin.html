@@ -579,6 +579,7 @@ function suggestionCard(sg) {
         h('ul', {}, r.ingredients.map((l) => h('li', {}, `${l.quantity > 0 ? l.quantity + ' ' + (meta.units[l.unit] ?? l.unit) + ' ' : ''}${l.name}${l.notes ? ' (' + l.notes + ')' : ''}`)))),
       h('div', {}, h('label', {}, 'Чекори'),
         r.instructionSteps.length ? h('ol', {}, r.instructionSteps.map((t) => h('li', {}, t))) : h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Нема чекори.'))),
+    r.equipment?.length ? h('p', {}, h('span', { class: 'muted' }, 'Исто така ќе ти треба: '), r.equipment.join(', ')) : null,
     r.notes ? h('p', {}, h('span', { class: 'muted' }, 'Белешки: '), r.notes) : null,
     h('div', { class: 'sug-actions' },
       sg.status === 'accepted'
@@ -868,6 +869,7 @@ function renderRecipeForm(r) {
       tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean),
       instructionSteps: [...steps.children].map((row) => row.querySelector('[name=step]').value.trim()).filter(Boolean),
       notes: f.notes.value,
+      equipment: f.equipment.value.split(',').map((t) => t.trim()).filter(Boolean),
       visible: f.visible.checked,
       collections: [...f.querySelectorAll('input[name=coll]:checked')].map((x) => x.value),
       ingredients: [...lines.children].map((row) => ({
@@ -949,6 +951,8 @@ function renderRecipeForm(r) {
     h('label', {}, 'Тагови (одделени со запирка)'), h('input', { name: 'tags', value: (r?.tags ?? []).join(', ') }),
     h('label', {}, 'Состојки (за бројот на порции погоре)'), lines,
     h('button', { type: 'button', onclick: () => addLine() }, '+ Состојка'),
+    h('label', {}, 'Исто така ќе ти треба (прибор, без количина, одделено со запирка)'),
+    h('input', { name: 'equipment', placeholder: 'на пр. алуминиумска фолија, хартија за печење', value: (r?.equipment ?? []).join(', ') }),
     h('label', {}, 'Чекори'), steps,
     h('button', { type: 'button', onclick: () => addStep() }, '+ Чекор'),
     h('label', {}, 'Белешки'), h('input', { name: 'notes', maxlength: 1000, value: r?.notes ?? '' }),

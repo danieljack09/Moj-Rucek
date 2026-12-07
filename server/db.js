@@ -82,6 +82,13 @@ CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe ON recipe_ingredients(r
   if (!columns.includes('reviewed')) db.exec('ALTER TABLE recipes ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0');
 }
 
+// Kitchen items a recipe needs besides its ingredients ("алуминиумска фолија", "хартија за печење"): a plain list of words shown in the
+// app under "Исто така ќе ти треба:". No amounts, never on the shopping list, never part of "what can I cook". Public like the ingredients.
+{
+  const columns = db.prepare('PRAGMA table_info(recipes)').all().map((c) => c.name);
+  if (!columns.includes('equipment')) db.exec("ALTER TABLE recipes ADD COLUMN equipment TEXT NOT NULL DEFAULT '[]'");
+}
+
 // Ingredient categories: the app's built-in ones (fixed, they have icons in the app) plus the admin's own. An ingredient in an own category is
 // shown in the app under that category's "app group" (one of the built-in ones), so no app update is needed.
 db.exec(`
@@ -509,6 +516,7 @@ function recipeOut(r) {
     instructionSteps: parseJsonList(r.steps),
     notes: r.notes,
     ingredients: lines,
+    equipment: parseJsonList(r.equipment),
     imageUrl: r.deleted ? null : imageUrlOf(r.id),
     imageFocusX: r.deleted ? null : (imageFocusOf(r.id)?.x ?? null),
     imageFocusY: r.deleted ? null : (imageFocusOf(r.id)?.y ?? null),
@@ -596,13 +604,13 @@ function saveRecipe(id, d) {
   return transaction(() => {
     const ts = now();
     const cols = [d.name, d.description, d.servings, d.prepTimeMinutes, d.cookTimeMinutes, d.category,
-      JSON.stringify(d.tags), JSON.stringify(d.instructionSteps), d.notes, ts];
+      JSON.stringify(d.tags), JSON.stringify(d.instructionSteps), d.notes, JSON.stringify(d.equipment ?? []), ts];   // a suggestion saved before equipment existed has none
     let recipeId = id;
     if (id == null) {
       const res = db
         .prepare(
-          `INSERT INTO recipes (name, description, servings, prep_minutes, cook_minutes, category, tags, steps, notes, updated_at, visible)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+          `INSERT INTO recipes (name, description, servings, prep_minutes, cook_minutes, category, tags, steps, notes, equipment, updated_at, visible)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
         )
         .run(...cols, d.visible ? 1 : 0);   // a new recipe is a draft until it is published
       recipeId = Number(res.lastInsertRowid);
@@ -610,11 +618,11 @@ function saveRecipe(id, d) {
       const res = d.visible === undefined
         ? db.prepare(
           `UPDATE recipes SET name=?, description=?, servings=?, prep_minutes=?, cook_minutes=?, category=?,
-             tags=?, steps=?, notes=?, updated_at=? WHERE id=? AND deleted=0`
+             tags=?, steps=?, notes=?, equipment=?, updated_at=? WHERE id=? AND deleted=0`
         ).run(...cols, id)
         : db.prepare(
           `UPDATE recipes SET name=?, description=?, servings=?, prep_minutes=?, cook_minutes=?, category=?,
-             tags=?, steps=?, notes=?, updated_at=?, visible=? WHERE id=? AND deleted=0`
+             tags=?, steps=?, notes=?, equipment=?, updated_at=?, visible=? WHERE id=? AND deleted=0`
         ).run(...cols, d.visible ? 1 : 0, id);
       if (res.changes === 0) throw new HttpError(404, 'Не е пронајдено.');
     }

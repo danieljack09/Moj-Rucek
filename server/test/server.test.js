@@ -142,6 +142,25 @@ async function addRecipe(srv) {
   assert.equal(res.status, 201);
 }
 
+test('"Исто така ќе ти треба" kitchen items are saved, edited, and public even with CATALOG_LOCKED=1; a recipe without them has an empty list', async () => {
+  const srv = await startServer({ CATALOG_LOCKED: '1' });
+  try {
+    const cookie = await adminCookie(srv);
+    const post = (body) => fetch(srv.base + '/admin/api/recipes', { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+    const withItems = await (await post({ ...RECIPE, equipment: [' Алуминиумска фолија ', '', 'Хартија за печење'] })).json();
+    assert.deepEqual(withItems.equipment, ['Алуминиумска фолија', 'Хартија за печење']);
+    const without = await (await post({ ...RECIPE, name: 'Без прибор' })).json();
+    assert.deepEqual(without.equipment, []);
+
+    const put = await fetch(srv.base + '/admin/api/recipes/' + withItems.id, { method: 'PUT', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ ...RECIPE, equipment: ['Стапчиња за раженчиња'] }) });
+    assert.deepEqual((await put.json()).equipment, ['Стапчиња за раженчиња']);
+
+    const recipes = (await call(srv, 'GET', '/api/catalog?since=0')).body.recipes;
+    assert.deepEqual(recipes.find((r) => r.id === withItems.id).equipment, ['Стапчиња за раженчиња']);
+    assert.deepEqual(recipes.find((r) => r.id === without.id).equipment, []);
+  } finally { await srv.stop(); }
+});
+
 test('the public catalog sends everything by default (with locked:false), as before', async () => {
   const srv = await startServer();
   try {

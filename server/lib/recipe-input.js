@@ -47,6 +47,7 @@ function validateRecipe(b) {
     tags: list(b.tags, 20, 40),
     instructionSteps: list(b.instructionSteps, 60, 1000),
     notes: optStr(b.notes, 1000),
+    equipment: list(b.equipment, 20, 60),   // "Исто така ќе ти треба:" kitchen items, no amounts
     visible: b.visible,          // undefined = leave as it is (an edit) / hidden (a new recipe)
     collections: b.collections,  // undefined = leave as they are (an edit) / none (a new recipe); the keys themselves are checked by the store
     ingredients,
