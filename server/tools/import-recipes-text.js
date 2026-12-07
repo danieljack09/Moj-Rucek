@@ -44,6 +44,8 @@ const round = (n) => Math.round(n * 100) / 100;
 // [words, unit, factor, keep the word as a note]
 const UNIT_WORDS = [
   [['мала лажичка', 'мали лажички', 'мала лажица', 'мали лажици', 'ч.л.', 'ч. л.'], 'TEASPOON', 1],
+  [['кафена лажичка', 'кафени лажички', 'кафено лажиче', 'кафени лажичиња', 'чајна лажичка', 'чајни лажички', 'чајно лажиче', 'чајни лажичиња'], 'TEASPOON', 1],
+  [['кафена шолја', 'кафени шолји', 'кафена шолјичка', 'кафени шолјички', 'кафен филџан', 'кафени филџани'], 'MILLILITER', 100, true],
   [['с.л.', 'с. л.'], 'TABLESPOON', 1],
   [['рамна лажица', 'рамни лажици', 'полна лажица', 'полни лажици'], 'TABLESPOON', 1, true],
   [['рамна лажичка', 'рамни лажички', 'полна лажичка', 'полни лажички', 'рамно лажиче', 'полно лажиче'], 'TEASPOON', 1, true],
@@ -85,6 +87,20 @@ const ALIASES = [
   [/^крем\s+(\S+\s+)?супа/, 'Крем супа'],
   [/^соја кристал/, 'Соја трошки'],
   [/таратур/, 'Таратур микс'],
+  // "сок од лимон" at the start of the line, not "доматно пире или домашен сок од домати"
+  [/^(\S+\s+){0,2}сок\s+од\s+(.*\s)?лимет/, 'Лимета'],
+  [/^(\S+\s+){0,2}сок\s+од\s+(.*\s)?лимон/, 'Лимон'],
+  [/^(\S+\s+){0,2}сок\s+од\s+(.*\s)?портокал/, 'Портокали'],
+  [/^(\S+\s+){0,2}сок\s+од\s+(.*\s)?домат/, 'Домати'],
+  [/кафеав\S*\s+шеќер/, 'Шеќер'],
+  [/леблеби/, 'Наут'],
+  [/^кимион/, 'Кумин'],
+  [/^чајн\S*\s+салам/, 'Салама'],
+  [/кафеав\S*\s+(печурк|шампињон)/, 'Печурки'],
+  [/^ча(ен|јна|јни)\s+колбас/, 'Колбаси'],
+  [/^чајна$/, 'Салама'],
+  [/^(\S+\s+){0,2}сок\s+и\s+кора\s+од\s+(.*\s)?лимон/, 'Лимон'],
+  [/^сок$/, 'Лимон', 'as written'],   // "лимонова кора и сок": in these recipes plain "сок" is lemon juice
   [/^зелен лиснат зачин/, 'Босилек'],
   [/маринара|арабиата/, 'Домати (сос)'],
   [/^(зазики|ѕаѕики)/, 'Зазики'],
@@ -194,7 +210,8 @@ function makeMatcher(catalogNames) {
       // every word of the list's name must start a word of the line, in order
       let at = -1, ok = true, first = -1;
       for (const s of e.stems) {
-        const i = words.findIndex((w, k) => k > at && w.startsWith(s));
+        // a short name only takes a short ending: "рен"/"ренот" is horseradish, "рендан" is not
+        const i = words.findIndex((w, k) => k > at && w.startsWith(s) && (s.length > 3 || w.length <= s.length + 2));
         if (i < 0) { ok = false; break; }
         if (first < 0) first = i;
         at = i;
@@ -265,6 +282,9 @@ function parseLine(raw, match) {
     const u = text.match(/^(прстофат|малку|неколку)\s+/i);
     if (u) { notes.push(u[1].toLowerCase()); text = text.slice(u[0].length); }
   }
+
+  // "рендан/ренде/ренден" is how it is cut, never the food: a note, so "ренде кашкавал" is not horseradish ("рен")
+  text = text.replace(/(^|\s)(ренд[а-ш]*|ренан[аио]?)(?=\s|,|$)/gi, (_, sp, w) => { notes.push(w.toLowerCase()); return sp; }).replace(/\s+/g, ' ').trim();
 
   // "по вкус", "по потреба" ... become notes (the word must stand alone: "чили по желба" is not "ч" + "или по желба")
   for (const w of QUALIFIERS) {
