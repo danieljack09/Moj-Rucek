@@ -385,6 +385,26 @@ function equipmentOf(r) {
   return EQUIPMENT.filter(([, re]) => re.test(text)).map(([name]) => name);
 }
 
+/**
+ * "сол по вкус" in the marinade and again in the sauce: when every line of one ingredient is "to taste" (no amount), they
+ * become one line, the first, with the notes of all of them. A line with an amount is never merged. Changes [lines] in place.
+ */
+function mergeToTaste(lines) {
+  const groups = new Map();
+  for (const l of lines) {
+    const k = l.name.toLowerCase();
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(l);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2 || group.some((l) => l.quantity > 0)) continue;
+    const parts = [];
+    for (const l of group) for (const p of String(l.notes || '').split(/,\s*/)) if (p.trim() && !parts.includes(p.trim())) parts.push(p.trim());
+    group[0].notes = parts.join(', ').slice(0, 200) || null;
+    for (const l of group.slice(1)) lines.splice(lines.indexOf(l), 1);
+  }
+}
+
 function mapRecipe(r, match) {
   const parsed = (r.ingredients || []).filter((l) => !EQUIPMENT_LINE.test(String(l).trim())).flatMap((l) => parseLine(l, match));
   const ingredients = [];
@@ -394,6 +414,7 @@ function mapRecipe(r, match) {
     if (section) p.notes = [p.notes, section.toLowerCase()].filter(Boolean).join(', ').slice(0, 200);
     ingredients.push(p);
   }
+  mergeToTaste(ingredients);
   const servings = servingsOf(r.servings);
   const info = [];
   const source = r.source_url ? hostOf(r.source_url) : null;

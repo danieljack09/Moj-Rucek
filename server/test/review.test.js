@@ -46,6 +46,14 @@ test('the same ingredient twice is flagged, whatever its letter case', () => {
   assert.deepEqual(recipeProblems(r, keys).find((p) => p.code === 'DUPLICATE_INGREDIENT').names, ['ориз']);
 });
 
+test('the same ingredient in different parts of the recipe (different notes) is not flagged; with the same note it is', () => {
+  const two = (a, b) => ({ ...good(), ingredients: [{ name: 'Ориз', quantity: 300, unit: 'GRAM', notes: a }, { name: 'ориз', quantity: 20, unit: 'GRAM', notes: b }] });
+  assert.deepEqual(codes(two('за тестото', 'за сосот')), []);
+  assert.deepEqual(codes(two(null, 'за сосот')), []);
+  assert.deepEqual(recipeProblems(two('за тестото', ' За тестото '), keys).find((p) => p.code === 'DUPLICATE_INGREDIENT').names, ['ориз']);
+  assert.deepEqual(recipeProblems(two(null, ''), keys).find((p) => p.code === 'DUPLICATE_INGREDIENT').names, ['ориз']);
+});
+
 test('a quantity far above anything sensible for its unit is flagged, right at the limit is not', () => {
   const big = (quantity, unit) => ({ ...good(), ingredients: [{ name: 'Ориз', quantity, unit }] });
   assert.deepEqual(codes(big(5001, 'GRAM')), ['BIG_QUANTITY']);

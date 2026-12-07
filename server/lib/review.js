@@ -34,10 +34,12 @@ function recipeProblems(recipe, ingredientKeys) {
   const unknown = [...new Set(lines.filter((l) => !ingredientKeys.has(keyOf(l.name))).map((l) => String(l.name).trim()))];
   if (unknown.length) problems.push({ code: 'UNKNOWN_INGREDIENT', level: 'warn', text: `Не е во листата на намирници: ${list(unknown)}`, names: unknown });
 
+  // The same ingredient twice is a mistake only when nothing tells the two lines apart. Different notes mean different parts
+  // of the recipe ("за тестото" / "за сосот", "сок" / "кора"), which is how a recipe is written, not an error.
   const seen = new Set();
   const duplicates = new Set();
   for (const l of lines) {
-    const k = keyOf(l.name);
+    const k = keyOf(l.name) + '\u0000' + keyOf(l.notes ?? '');
     if (seen.has(k)) duplicates.add(String(l.name).trim());
     seen.add(k);
   }
