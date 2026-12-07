@@ -140,4 +140,20 @@ class RecipeMatchingUseCaseTest {
         // nothing left of it, so the spoon rule does not apply and the units stay incompatible
         assertEquals(MatchStatus.UNIT_MISMATCH, RecipeMatchingUseCase.match(1, "Х", required, available).matches.single().status)
     }
+
+    @Test
+    fun `to taste lines are not counted as covered with an empty pantry`() {
+        val required = listOf(
+            line("брашно", 500.0, MeasurementUnit.GRAM),
+            line("јајца", 2.0, MeasurementUnit.PIECE),
+            line("сол", 0.0, MeasurementUnit.PIECE),
+            line("бибер", 0.0, MeasurementUnit.PIECE)
+        )
+        val result = RecipeMatchingUseCase.match(1, "Х", required, emptyList())
+
+        assertEquals(0, result.coveredIngredients)
+        assertEquals(2, result.totalIngredients)
+        assertEquals(0.0, result.coveragePercent, 0.0)
+        assertFalse(result.canCookNow)
+    }
 }

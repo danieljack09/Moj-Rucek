@@ -267,7 +267,9 @@ fun RecipeDetailScreen(
                 IngredientLine(
                     name = m.name,
                     quantity = formatQuantityWithUnit(m.requiredQuantity, m.requiredUnit),
-                    available = m.status == MatchStatus.AVAILABLE
+                    // A "to taste" line is ticked only when it is really at home.
+                    available = m.status == MatchStatus.AVAILABLE &&
+                        (m.requiredQuantity > 0.0 || m.availableQuantity > 0.0)
                 )
             }
 

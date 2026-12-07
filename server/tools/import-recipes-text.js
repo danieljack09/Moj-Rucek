@@ -79,6 +79,9 @@ function takeUnit(rest) {
 
 const SIZE_WORDS = new Set(['мал', 'мала', 'мало', 'мали', 'помал', 'помала', 'помало', 'помали', 'голем', 'голема', 'големо',
   'големи', 'поголем', 'поголема', 'поголемо', 'поголеми', 'среден', 'средна', 'средно', 'средни', 'цел', 'цела', 'цели']);
+/** Foods that are never "to taste": a line with no amount gets this [quantity, unit] instead of 0. */
+const DEFAULT_AMOUNTS = { 'Доматно пире': [2, 'TABLESPOON'] };
+
 const QUALIFIERS = ['по ваш вкус', 'по вкус', 'по потреба', 'по желба', 'по избор', 'опционално', 'за сервирање', 'за украс', 'за посипување'];
 
 // A few common wordings that the list knows under another name.
@@ -311,7 +314,11 @@ function parseLine(raw, match) {
 
   const listed = match(text);
   const extra = listed ? leftover(text, listed) : null;      // keeps "рендан", "за пржење", "во прав" ...
-  const note = [extra, ...notes].filter(Boolean).join(', ').slice(0, 200) || null;
+  // Some foods are never "to taste": with no amount they get a usual spoon measure (the user's call for доматно пире).
+  const usual = quantity === 0 && DEFAULT_AMOUNTS[listed];
+  if (usual) [quantity, unit] = usual;
+  const kept = usual ? notes.filter((n) => !['по вкус', 'по ваш вкус', 'по потреба'].includes(n)) : notes;
+  const note = [extra, ...kept].filter(Boolean).join(', ').slice(0, 200) || null;
   return [{ name: listed || capitalize(text).slice(0, 100), quantity: round(quantity), unit, notes: note, listed: !!listed, raw }];
 }
 

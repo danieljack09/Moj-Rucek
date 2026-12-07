@@ -20,8 +20,14 @@ data class RecipeMatchResult(
     val matches: List<IngredientMatch>,
     val isFavorite: Boolean = false
 ) {
-    val totalIngredients: Int get() = matches.size
-    val coveredIngredients: Int get() = matches.count { it.status == MatchStatus.AVAILABLE }
+    /**
+     * "To taste" lines (no amount) never block a recipe, so the matcher marks them AVAILABLE,
+     * but they say nothing about the pantry and are left out of the coverage count:
+     * an empty pantry must read 0/N, not 4/10.
+     */
+    private val measured: List<IngredientMatch> get() = matches.filter { it.requiredQuantity > 0.0 }
+    val totalIngredients: Int get() = measured.size
+    val coveredIngredients: Int get() = measured.count { it.status == MatchStatus.AVAILABLE }
     val missing: List<IngredientMatch> get() = matches.filter { it.status != MatchStatus.AVAILABLE }
     val canCookNow: Boolean get() = matches.isNotEmpty() && matches.all { it.status == MatchStatus.AVAILABLE }
     val coveragePercent: Double
