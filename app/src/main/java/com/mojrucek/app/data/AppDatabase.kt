@@ -48,7 +48,7 @@ import java.io.File
         RecipeFavoriteCount::class,
         UnlockedRecipeDetail::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -89,7 +89,7 @@ abstract class AppDatabase : RoomDatabase() {
                         // Continue without the extra copy.
                     }
                     Room.databaseBuilder(app, AppDatabase::class.java, DB_NAME)
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                         .build()
                         .also { instance = it }
                 }
@@ -192,6 +192,16 @@ abstract class AppDatabase : RoomDatabase() {
                         "PRIMARY KEY(serverId, collectionKey))"
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_catalog_recipe_collections_collectionKey ON catalog_recipe_collections (collectionKey)")
+            }
+        }
+
+        /**
+         * Adds the kitchen items a recipe needs besides its ingredients ("Исто така ќе ти треба: алуминиумска фолија"), as a JSON list
+         * like the steps. Empty for every recipe already here; the next full catalog sync fills it for the server recipes.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recipes ADD COLUMN equipment TEXT NOT NULL DEFAULT '[]'")
             }
         }
 

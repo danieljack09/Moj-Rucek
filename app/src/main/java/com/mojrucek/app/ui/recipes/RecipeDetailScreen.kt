@@ -1,5 +1,9 @@
 package com.mojrucek.app.ui.recipes
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.mojrucek.app.ui.components.AppProgressIndicator
@@ -267,6 +271,14 @@ fun RecipeDetailScreen(
                 )
             }
 
+            // Kitchen items the recipe needs besides the food: information only (no amounts, no shopping list, no coverage).
+            if (recipe.equipment.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(Spacing.betweenCards))
+                    EquipmentNote(recipe.equipment)
+                }
+            }
+
             // What is missing, then the actions (the same buttons and conditions as before).
             item {
                 if (match.missing.isNotEmpty()) {
@@ -504,6 +516,21 @@ private fun IngredientLine(name: String, quantity: String, available: Boolean) {
         Spacer(Modifier.width(8.dp))
         Text(quantity, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** "Исто така ќе ти треба: алуминиумска фолија, хартија за печење" — one quiet line under the ingredients. */
+@Composable
+private fun EquipmentNote(items: List<String>) {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)) {
+                append("Исто така ќе ти треба: ")
+            }
+            append(items.joinToString(", ") { it.replaceFirstChar { c -> c.lowercase() } })
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 /** Servings as a pill: "Порции:" caption, then minus, the number and plus. */

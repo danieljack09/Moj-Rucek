@@ -64,7 +64,9 @@ class CatalogSyncRepository(
             // Recipe groups arrived with a later version of the app: until one sync has brought them, ask for everything once,
             // otherwise the recipes that were already here would never be told which group they are in.
             val groupsNotSeenYet = !prefs.getBoolean(KEY_GROUPS_SEEN, false)
-            val since = if (full || missingLocally || groupsNotSeenYet) 0L else prefs.getLong(KEY_SINCE, 0L)
+            // The same for the kitchen items ("Исто така ќе ти треба"): the recipes already here learn theirs from one full sync.
+            val equipmentNotSeenYet = !prefs.getBoolean(KEY_EQUIPMENT_SEEN, false)
+            val since = if (full || missingLocally || groupsNotSeenYet || equipmentNotSeenYet) 0L else prefs.getLong(KEY_SINCE, 0L)
             val body = download("$CATALOG_URL?since=$since")
             val catalog = json.decodeFromString<CatalogResponse>(body)
             apply(catalog)
@@ -75,6 +77,7 @@ class CatalogSyncRepository(
             )
             prefs.edit().putLong(KEY_SINCE, catalog.serverTime).apply {
                 if (catalog.collections != null) putBoolean(KEY_GROUPS_SEEN, true)   // an older server says nothing about groups
+                if (since == 0L) putBoolean(KEY_EQUIPMENT_SEEN, true)                  // a full answer: every recipe came with its items
             }.apply()
             SyncResult.Success(catalog.ingredients.size, catalog.recipes.size)
         } catch (e: Exception) {
@@ -140,6 +143,8 @@ class CatalogSyncRepository(
                 category = RecipeCategory.fromStorageName(r.category),
                 tags = emptyList(),
                 notes = null,
+                // Kitchen items are public like the ingredients. An older server sends none: keep what is here.
+                equipment = r.equipment ?: existing?.equipment ?: emptyList(),
                 // A server recipe's picture is the one the server names (or none); it is fetched and kept by RecipeImageCache.
                 imageUri = r.imageUrl?.let { PictureFocus.attach(ServerConfig.BASE_URL + it, r.imageFocusX, r.imageFocusY) },
                 isFavorite = existing?.isFavorite ?: false,
@@ -214,6 +219,8 @@ class CatalogSyncRepository(
         val instructionSteps: List<String> = emptyList(),
         val notes: String? = null,
         val ingredients: List<ServerLine> = emptyList(),
+        /** "Исто така ќе ти треба:" kitchen items, no amounts; null from an older server. */
+        val equipment: List<String>? = null,
         /** Address of the recipe's picture on the server (e.g. "/img/12-0123456789abcdef.jpg"), or null. */
         val imageUrl: String? = null,
         /** Which point of the picture stays in view when it is cropped: 0 = left/top edge, 0.5 = middle, 1 = right/bottom edge. */
@@ -237,5 +244,6 @@ class CatalogSyncRepository(
         const val PREFS = "catalog_sync"
         const val KEY_SINCE = "since"
         const val KEY_GROUPS_SEEN = "groups_seen"
+        const val KEY_EQUIPMENT_SEEN = "equipment_seen"
     }
 }

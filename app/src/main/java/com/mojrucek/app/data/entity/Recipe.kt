@@ -21,6 +21,11 @@ data class Recipe(
     val category: RecipeCategory? = null,
     val tags: List<String> = emptyList(),
     val notes: String? = null,
+    /**
+     * Room v8: kitchen items the recipe needs besides its ingredients ("алуминиумска фолија", "хартија за печење"), shown under
+     * "Исто така ќе ти треба:". Only information: no amounts, never on the shopping list, never part of "what can I cook".
+     */
+    @ColumnInfo(defaultValue = "[]") val equipment: List<String> = emptyList(),
     val imageUri: String? = null,
     val isFavorite: Boolean = false,
     val isUserCreated: Boolean = true,
